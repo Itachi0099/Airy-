@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0d0e12">
+<title>Airy — Music visualizer</title>
+<link rel="stylesheet" href="style.css">
+<script src="airy.js" defer></script>
+</head>
+<body>
+<div class="shell">
+<header><a class="brand" href="./"><span class="logo" aria-hidden="true">✳</span> airy<span class="brand-dot">.</span></a><span class="header-note">MUSIC VISUALIZER</span></header>
+<main>
+<div class="intro"><div><h1>Music in motion.</h1><p>Turn the sound around you into light.</p></div><div class="status" role="status"><i></i><span id="status">Standby</span></div></div>
+<div class="workspace">
+<section class="stage" aria-label="Music visualization">
+<canvas id="visual" aria-hidden="true"></canvas>
+<div class="stage-top"><span><b></b> <span id="scene-name">AURORA</span></span><button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button></div>
+<div class="stage-bottom"><span id="source-label">WAITING FOR AUDIO</span><div class="meter" aria-hidden="true"></div></div>
+</section>
+<aside aria-label="Visualizer controls">
+<div class="panel">
+<h2>Audio source</h2>
+<button class="primary" id="mic" type="button">Enable microphone</button>
+<div class="source-options"><button id="demo" type="button">Try demo</button><button id="upload" type="button">Open audio file</button><input id="file" type="file" accept="audio/*" hidden></div>
+<p id="message" role="status">Audio analysis runs on this device.</p>
+</div>
+<div class="panel">
+<h2>Visual style</h2>
+<div class="styles" role="group" aria-label="Visual style">
+<button type="button" data-style="aurora" aria-pressed="true"><i></i>Aurora</button>
+<button type="button" data-style="pulse" aria-pressed="false"><i></i>Pulse</button>
+<button type="button" data-style="spectrum" aria-pressed="false"><i></i>Spectrum</button>
+</div>
+<label for="intensity">Intensity <output id="intensity-value">65%</output></label><input id="intensity" type="range" min="0" max="100" value="65">
+</div>
+<div class="panel analysis">
+<h2>Audio analysis</h2>
+<dl><div><dt>Tempo</dt><dd id="tempo">—</dd></div><div><dt>Energy</dt><dd id="energy">—</dd></div><div><dt>Vibe</dt><dd id="vibe">—</dd></div></dl>
+</div>
+</aside>
+</div>
+</main>
+</div>
+</body>
+</html>
