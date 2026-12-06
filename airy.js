@@ -19,6 +19,21 @@ let scene = 'aurora';
 let lastReadout = 0;
 let phase = 0;
 let lastFrame;
+let spectrogramColumn = 0;
+let lastSpectrogramSample = -Infinity;
+const spectrogram = document.createElement('canvas');
+spectrogram.width = 192;
+spectrogram.height = 96;
+const spectrogramPen = spectrogram.getContext('2d');
+const spectrogramSlice = spectrogramPen.createImageData(1, spectrogram.height);
+const spectrogramColors = Array.from({ length: 256 }, (_, value) => {
+  const strength = (value / 255) ** 1.5;
+  return [
+    18 + 237 * Math.min(1, strength * 1.9),
+    12 + 237 * strength ** 2,
+    29 + 121 * Math.sin(strength * Math.PI) + 115 * strength ** 3
+  ];
+});
 const signal = { energy: 0, bass: 0, high: 0, beat: 0, bpm: 0, flux: 0, previous: 0, lastBeat: -Infinity, intervals: [] };
 
 function setMessage(message = 'Audio analysis runs on this device.') {
@@ -47,6 +62,9 @@ function releaseInput() {
     }
   }
   Object.assign(signal, { energy: 0, bass: 0, high: 0, beat: 0, bpm: 0, flux: 0, previous: 0, lastBeat: -Infinity, intervals: [] });
+  spectrogramPen.clearRect(0, 0, spectrogram.width, spectrogram.height);
+  spectrogramColumn = 0;
+  lastSpectrogramSample = -Infinity;
   showSource();
   readout();
 }
@@ -330,10 +348,101 @@ function drawSpectrum(x, y, scale, activity) {
   }
 }
 
+function drawLissajous(x, y, scale, activity, intensity) {
+  halo(x, y, scale * .53, [[0, '#3c2430'], [.58, '#261a26'], [1, '#261a2600']]);
+  const amplitude = scale * (.25 + .11 * activity);
+  const motion = reducedMotion.matches ? 0 : intensity;
+  const waveform = input?.waveform;
+  pen.globalCompositeOperation = 'screen';
+  for (let layer = 0; layer < 14; layer++) {
+    const offset = layer / 13;
+    pen.strokeStyle = 'hsla(' + (20 + offset * 34 + signal.high * 20) + ', 95%, 69%, ' + (.12 + offset * .36) + ')';
+    pen.lineWidth = 1;
+    pen.beginPath();
+    for (let point = 0; point <= 360; point++) {
+      const t = point / 360 * 2 * Math.PI;
+      const sampleIndex = Math.floor((point % 360) * ((waveform?.length ?? 1) / 360));
+      const sample = waveform?.[sampleIndex] ?? 0;
+      const bend = Math.tanh(sample * 3) * motion * .37;
+      const px = x + amplitude * 1.25 * Math.sin(3 * t + phase + offset * .55 + bend);
+      const py = y + amplitude * Math.sin(2 * t + phase * .47 + offset * .45) + amplitude * bend * .6;
+      if (point === 0) pen.moveTo(px, py);
+      else pen.lineTo(px, py);
+    }
+    pen.stroke();
+  }
+  pen.globalCompositeOperation = 'source-over';
+}
+
+function sampleSpectrogram(now) {
+  if (!input || now - lastSpectrogramSample < 50) return;
+  lastSpectrogramSample = now;
+  const binHz = context.sampleRate / input.analyser.fftSize;
+  const data = spectrogramSlice.data;
+  for (let row = 0; row < spectrogram.height; row++) {
+    const top = 10000 * (40 / 10000) ** (row / spectrogram.height);
+    const bottom = 10000 * (40 / 10000) ** ((row + 1) / spectrogram.height);
+    const start = Math.max(1, Math.floor(bottom / binHz));
+    const end = Math.min(input.frequencies.length, Math.ceil(top / binHz));
+    let magnitude = 0;
+    for (let bin = start; bin < end; bin++) magnitude = Math.max(magnitude, input.frequencies[bin]);
+    const [red, green, blue] = spectrogramColors[magnitude];
+    const pixel = row * 4;
+    data[pixel] = red;
+    data[pixel + 1] = green;
+    data[pixel + 2] = blue;
+    data[pixel + 3] = 255;
+  }
+  spectrogramPen.putImageData(spectrogramSlice, spectrogramColumn, 0);
+  spectrogramColumn = (spectrogramColumn + 1) % spectrogram.width;
+}
+
+function drawSpectrogram(x, y, scale, activity, intensity) {
+  const width = scale * .83;
+  const height = scale * .50;
+  const left = x - width / 2;
+  const top = y - height / 2;
+  const remaining = spectrogram.width - spectrogramColumn;
+  const remainingWidth = width * remaining / spectrogram.width;
+  halo(x, y, scale * .65, [[0, '#361b42'], [1, '#361b4200']]);
+  pen.fillStyle = '#120c1d';
+  pen.fillRect(left, top, width, height);
+  pen.globalAlpha = .55 + intensity * .45;
+  pen.drawImage(spectrogram, spectrogramColumn, 0, remaining, spectrogram.height, left, top, remainingWidth, height);
+  if (spectrogramColumn > 0) {
+    pen.drawImage(spectrogram, 0, 0, spectrogramColumn, spectrogram.height, left + remainingWidth, top, width - remainingWidth, height);
+  }
+  pen.globalAlpha = 1;
+  pen.strokeStyle = '#e8cafa40';
+  pen.strokeRect(left, top, width, height);
+  pen.font = '10px monospace';
+  pen.fillStyle = '#e1cde7';
+  for (const [hz, label] of [[10000, '10 kHz'], [1000, '1 kHz'], [100, '100 Hz']]) {
+    const lineY = top + height * Math.log(10000 / hz) / Math.log(10000 / 40);
+    pen.fillText(label, left + 6, lineY + 12);
+    pen.beginPath();
+    pen.moveTo(left, lineY);
+    pen.lineTo(left + width, lineY);
+    pen.stroke();
+  }
+  pen.fillText('TIME →', left, top + height + 18);
+  if (!input) {
+    pen.textAlign = 'center';
+    pen.fillText('Start an audio source to plot frequencies', x, y);
+    pen.textAlign = 'start';
+  }
+}
+
+const renderers = {
+  aurora: drawAurora, pulse: drawPulse, spectrum: drawSpectrum,
+  lissajous: drawLissajous, spectrogram: drawSpectrogram
+};
+
 function frame(now) {
   const elapsed = lastFrame === undefined ? 1 / 60 : Math.min(.1, (now - lastFrame) / 1000);
   lastFrame = now;
   analyze(now, elapsed);
+  sampleSpectrogram(now);
   if (now - lastReadout > 140) {
     readout();
     lastReadout = now;
@@ -362,8 +471,7 @@ function frame(now) {
     pen.fillStyle = '#d9cefd55';
     pen.fillRect(x + speck.x * width * .49, y + speck.y * height * .47, speck.size, speck.size);
   }
-  const draw = { aurora: drawAurora, pulse: drawPulse, spectrum: drawSpectrum }[scene];
-  if (scale > 0) draw(x, y, scale, activity);
+  if (scale > 0) renderers[scene](x, y, scale, activity, intensity);
   requestAnimationFrame(frame);
 }
 
