@@ -6,6 +6,9 @@ const stage = canvas.parentElement;
 const pen = canvas.getContext('2d');
 const micButton = byId('mic');
 const demoButton = byId('demo');
+const tabButton = byId('tab-audio');
+const outputDevice = byId('output-device');
+const media = navigator.mediaDevices;
 const styles = [...document.querySelectorAll('[data-style]')];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const meter = Array.from({ length: 18 }, () => document.createElement('i'));
@@ -15,7 +18,17 @@ let context;
 let input;
 let pendingMic = false;
 let sourceVersion = 0;
-let scene = 'aurora';
+let scene = 'auto';
+let automaticScene = 'interference';
+let candidateScene = '';
+let candidateSince = 0;
+let autoChanged = -Infinity;
+let previousScene;
+let transitionAt = 0;
+let profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
+let pointer = { x: 0, y: 0 };
+let tilt = { x: 0, y: 0 };
+const sceneNames = { auto: 'Auto', interference: 'Interference', prism: 'Prism', tessellation: 'Tessellation' };
 let lastReadout = 0;
 let phase = 0;
 let lastFrame;
@@ -48,11 +61,13 @@ function setMessage(message = 'Audio analysis runs on this device.') {
 
 function showSource() {
   const mode = input?.mode;
-  byId('status').textContent = { mic: 'Listening', demo: 'Demo playing', file: 'File playing' }[mode] ?? 'Standby';
+  byId('status').textContent = { mic: 'Listening', demo: 'Demo playing', file: 'File playing', tab: 'Tab audio live' }[mode] ?? 'Standby';
   document.querySelector('.status').dataset.live = stage.dataset.live = String(Boolean(mode));
-  byId('source-label').textContent = { mic: 'LIVE MICROPHONE', demo: 'DEMO AUDIO', file: 'AUDIO FILE' }[mode] ?? 'WAITING FOR AUDIO';
+  byId('source-label').textContent = { mic: 'LIVE MICROPHONE', demo: 'DEMO AUDIO', file: 'AUDIO FILE', tab: 'TAB AUDIO' }[mode] ?? 'WAITING FOR AUDIO';
   micButton.textContent = mode === 'mic' ? 'Stop microphone' : 'Enable microphone';
   demoButton.textContent = mode === 'demo' ? 'Stop demo' : 'Try demo';
+  tabButton.textContent = mode === 'tab' ? 'Stop sharing' : 'Share tab audio';
+  byId('upload').textContent = mode === 'file' ? 'Stop audio file' : 'Open audio file';
 }
 
 function releaseInput() {
@@ -69,6 +84,12 @@ function releaseInput() {
   }
   Object.assign(signal, { energy: 0, bass: 0, high: 0, beat: 0 });
   rhythm = newRhythm();
+  profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
+  automaticScene = 'interference';
+  candidateScene = '';
+  autoChanged = -Infinity;
+  previousScene = undefined;
+  showScene();
   spectrogramPen.clearRect(0, 0, spectrogram.width, spectrogram.height);
   spectrogramColumn = 0;
   lastSpectrogramSample = -Infinity;
@@ -89,9 +110,10 @@ function connect(mode, node, audio, stream) {
   analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = .45;
   node.connect(analyser);
-  if (mode !== 'mic') analyser.connect(audio.destination);
+  if (!stream) analyser.connect(audio.destination);
   input = { mode, node, analyser, stream, frequencies: new Uint8Array(analyser.frequencyBinCount), waveform: new Float32Array(analyser.fftSize) };
   showSource();
+  showScene();
   return input;
 }
 
@@ -129,6 +151,7 @@ micButton.onclick = async () => {
       };
     }
     setMessage('Play music near your microphone.');
+    refreshOutput();
   } catch (error) {
     stream?.getTracks().forEach(track => track.stop());
     if (version === sourceVersion) {
@@ -189,20 +212,149 @@ async function play(mode, file) {
 }
 
 demoButton.onclick = () => play('demo');
-byId('upload').onclick = () => byId('file').click();
+byId('upload').onclick = () => {
+  if (input?.mode === 'file') {
+    ++sourceVersion;
+    releaseInput();
+    setMessage();
+  } else {
+    byId('file').click();
+  }
+};
 byId('file').onchange = event => {
   const [file] = event.target.files;
   event.target.value = '';
   if (file) play('file', file);
 };
 byId('intensity').oninput = event => { byId('intensity-value').value = event.target.value + '%'; };
+function showScene() {
+  const active = scene === 'auto' ? automaticScene : scene;
+  byId('scene-name').textContent = (sceneNames[active] ?? active).toUpperCase();
+  byId('director-note').textContent = scene === 'auto'
+    ? (input ? 'Auto matches scenes to rhythm and texture.' : 'Auto chooses a scene from the sound it hears.')
+    : (sceneNames[scene] ? 'Move across the stage or use arrow keys to bend the geometry.' : '');
+}
+
 for (const button of styles) {
   button.onclick = () => {
     scene = button.dataset.style;
-    byId('scene-name').textContent = button.textContent.trim().toUpperCase();
+    previousScene = undefined;
+    showScene();
     for (const option of styles) option.setAttribute('aria-pressed', String(button === option));
   };
 }
+
+stage.addEventListener('pointermove', event => {
+  const bounds = stage.getBoundingClientRect();
+  pointer = { x: (event.clientX - bounds.left) / bounds.width * 2 - 1,
+    y: (event.clientY - bounds.top) / bounds.height * 2 - 1 };
+});
+const resetPointer = () => { pointer = { x: 0, y: 0 }; };
+stage.addEventListener('pointerleave', resetPointer);
+stage.addEventListener('pointerup', event => { if (event.pointerType === 'touch') resetPointer(); });
+stage.addEventListener('pointercancel', resetPointer);
+stage.addEventListener('blur', resetPointer);
+stage.addEventListener('keydown', event => {
+  if (event.target !== stage) return;
+  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (!move) return;
+  event.preventDefault();
+  pointer = {
+    x: Math.max(-1, Math.min(1, pointer.x + move[0] * .2)),
+    y: Math.max(-1, Math.min(1, pointer.y + move[1] * .2))
+  };
+});
+
+tabButton.onclick = async () => {
+  if (input?.mode === 'tab') {
+    ++sourceVersion;
+    releaseInput();
+    setMessage();
+    return;
+  }
+  if (!media?.getDisplayMedia) {
+    setMessage('Tab audio is unavailable in this browser. Try opening an audio file.');
+    return;
+  }
+  const version = ++sourceVersion;
+  tabButton.disabled = true;
+  let stream;
+  try {
+    stream = await media.getDisplayMedia({ video: true, audio: true, systemAudio: 'include', selfBrowserSurface: 'exclude' });
+    if (version !== sourceVersion) return;
+    if (!stream.getAudioTracks().length) {
+      setMessage('No audio shared. Choose a playing tab and turn on Share audio.');
+      return;
+    }
+    const audio = await audioContext();
+    if (version !== sourceVersion) return;
+    if (stream.getAudioTracks().every(track => track.readyState === 'ended')) {
+      setMessage('Tab sharing ended before audio started.');
+      return;
+    }
+    releaseInput();
+    const active = connect('tab', audio.createMediaStreamSource(stream), audio, stream);
+    for (const track of stream.getTracks()) {
+      track.addEventListener('ended', () => {
+        if (input !== active) return;
+        releaseInput();
+        setMessage('Tab sharing ended.');
+      });
+    }
+    setMessage('Analyzing shared audio. Airy does not use the video.');
+    showScene();
+  } catch (error) {
+    if (version === sourceVersion) setMessage(error.name === 'NotAllowedError'
+      ? 'Tab sharing canceled or blocked.' : 'Tab audio could not start.');
+  } finally {
+    if (input?.stream !== stream) stream?.getTracks().forEach(track => track.stop());
+    tabButton.disabled = false;
+  }
+};
+
+function outputType(label = '') {
+  if (/earbuds?|earphones?|airpods|buds\b/i.test(label)) return 'earphones';
+  if (/headphones?|headsets?/i.test(label)) return 'headphones';
+  if (/speakers?/i.test(label)) return 'speakers';
+  return '';
+}
+
+let detectedOutput = '';
+let outputRefresh = 0;
+function describeOutput() {
+  const automatic = outputDevice.value === 'auto';
+  const output = automatic ? detectedOutput : outputDevice.value;
+  const device = { speakers: 'Speakers', headphones: 'Headphones', earphones: 'Earphones or earbuds' }[output];
+  const tip = output === 'speakers' ? 'Use the microphone for sound in the room.'
+    : 'Use tab audio or a local file for direct input.';
+  byId('device-note').textContent = device
+    ? device + (automatic ? ' detected from the browser default. ' : ' selected. ') + tip
+    : 'Output type unavailable. Select yours or use tab audio or a file.';
+}
+
+async function refreshOutput() {
+  const request = ++outputRefresh;
+  let detected = '';
+  try {
+    const devices = await media?.enumerateDevices();
+    const output = devices?.find(device => device.kind === 'audiooutput' && device.deviceId === 'default');
+    detected = outputType(output?.label);
+  } catch {
+    // Device labels can be unavailable before media permission.
+  }
+  if (request !== outputRefresh) return;
+  detectedOutput = detected;
+  describeOutput();
+}
+
+outputDevice.onchange = () => {
+  describeOutput();
+  if (outputDevice.value === 'auto') refreshOutput();
+};
+media?.addEventListener('devicechange', refreshOutput);
+addEventListener('focus', refreshOutput);
+refreshOutput();
+
 const fullscreen = byId('fullscreen');
 if (!stage.requestFullscreen) fullscreen.hidden = true;
 fullscreen.onclick = async () => {
@@ -286,8 +438,8 @@ function readout() {
   byId('energy').textContent = input ? Math.round(signal.energy * 100) + '%' : '—';
   let vibe = '—';
   if (input && signal.energy >= .035) {
-    vibe = signal.energy > .54 ? 'Energetic' : signal.high > .48 ? 'Bright' :
-      signal.bass > .45 && signal.high < .34 ? 'Bass-heavy' : 'Mellow';
+    vibe = profile.pulse > .20 ? 'Rhythmic' : profile.high > .31 ? 'Bright' :
+      profile.bass > .46 ? 'Bass-led' : 'Soft';
   }
   byId('vibe').textContent = vibe;
   meter.forEach((bar, index) => {
@@ -303,12 +455,6 @@ function halo(x, y, radius, stops) {
   pen.fillStyle = glow;
   pen.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
-
-const specks = Array.from({ length: 105 }, (_, index) => ({
-  x: (Math.sin(index * 274.2) * 10000) % 1,
-  y: (Math.cos(index * 117.3) * 10000) % 1,
-  size: .45 + (index % 7) / 7
-}));
 
 function drawAurora(x, y, scale, activity) {
   halo(x - scale * .10, y + scale * .05, scale * .49,
@@ -479,7 +625,111 @@ function drawParticles(x, y, scale, activity, intensity) {
   }
 }
 
+function updateDirector(now, elapsed) {
+  if (!input) return;
+  const blend = 1 - Math.exp(-elapsed / 1.4);
+  profile.energy += (signal.energy - profile.energy) * blend;
+  profile.bass += (signal.bass - profile.bass) * blend;
+  profile.high += (signal.high - profile.high) * blend;
+  profile.pulse += (signal.beat - profile.pulse) * blend;
+  if (scene !== 'auto' || profile.energy < .025) {
+    candidateScene = '';
+    return;
+  }
+
+  const target = rhythm.confidence >= .52 && profile.pulse > .15 ? 'prism'
+    : profile.high > .23 || profile.energy > .44 ? 'tessellation' : 'interference';
+  if (target !== candidateScene) {
+    candidateScene = target;
+    candidateSince = now;
+  }
+  if (target === automaticScene || now - candidateSince < 1500 || now - autoChanged < 4800) return;
+  previousScene = automaticScene;
+  automaticScene = target;
+  transitionAt = autoChanged = now;
+  showScene();
+}
+
+function ink(hue, light, opacity) {
+  return 'hsla(' + hue + ', 90%, ' + light + '%, ' + opacity + ')';
+}
+
+function drawInterference(x, y, scale, activity) {
+  const hue = 184 + profile.high * 105 + profile.bass * 27;
+  for (let line = 0; line < 48; line++) {
+    const layer = line / 47 * 2 - 1;
+    pen.beginPath();
+    for (let point = 0; point <= 120; point++) {
+      const u = point / 120 * 2 - 1;
+      const envelope = (1 - u * u) ** 2;
+      const a = u * (4.1 + profile.bass * 2) + phase + tilt.x * 1.4;
+      const b = u * (9 + profile.high * 7) - phase * .7 + layer * 3.4;
+      const height = Math.sin(a + layer * 2) * .12 + Math.sin(b) * (.045 + activity * .06);
+      const twist = Math.sin(u * 5 + phase + tilt.y) * layer * .066;
+      const px = x + u * scale * .47;
+      const py = y + scale * (layer * .19 + envelope * (height + twist));
+      if (point) pen.lineTo(px, py);
+      else pen.moveTo(px, py);
+    }
+    pen.lineWidth = line % 6 ? .85 : 1.5;
+    pen.strokeStyle = ink(hue + layer * 58, 62 + (1 - Math.abs(layer)) * 16, .42 + (1 - Math.abs(layer)) * .36);
+    pen.stroke();
+  }
+}
+
+function drawPrism(x, y, scale, activity) {
+  const hue = 245 + profile.bass * 94 + tilt.x * 20;
+  const facets = 12;
+  for (let ring = 0; ring < 19; ring++) {
+    const depth = (ring + 1) / 19;
+    const spin = phase * (.35 + depth * .13) + depth * 2.1 + tilt.x * .5;
+    const radius = scale * (.04 + depth * .35 + activity * .06);
+    pen.beginPath();
+    for (let facet = 0; facet <= facets; facet++) {
+      const angle = spin + facet * Math.PI * 2 / facets;
+      const fold = radius * (facet % 2 ? .70 + profile.high * .15 : 1);
+      const px = x + Math.cos(angle) * fold * 1.13;
+      const py = y + Math.sin(angle) * fold * (.83 + tilt.y * .12);
+      if (facet) pen.lineTo(px, py);
+      else pen.moveTo(px, py);
+    }
+    pen.closePath();
+    pen.fillStyle = ink(hue + depth * 95, 42, .055);
+    pen.strokeStyle = ink(hue + depth * 95, 60 + depth * 19, .37 + depth * .48);
+    pen.lineWidth = ring % 4 ? 1 : 2;
+    pen.fill();
+    pen.stroke();
+  }
+}
+
+function drawTessellation(x, y, scale, activity) {
+  const hue = 25 + profile.high * 70;
+  const tile = scale * .058;
+  for (let row = -5; row <= 5; row++) {
+    for (let col = -6; col <= 6; col++) {
+      const distance = Math.hypot(col, row);
+      const wave = Math.sin(distance * (.8 + profile.high) - phase * 2.4 + tilt.x * col * .24);
+      const px = x + (col - row * .42) * tile;
+      const py = y + row * tile * .59 + wave * tile * (1.1 + activity * 1.9);
+      const width = tile * (.46 + wave * .13);
+      const height = width * (.56 + tilt.y * .13);
+      pen.beginPath();
+      pen.moveTo(px, py - height);
+      pen.lineTo(px + width, py);
+      pen.lineTo(px, py + height);
+      pen.lineTo(px - width, py);
+      pen.closePath();
+      pen.fillStyle = ink(hue + row * 9 + wave * 24, 53, .13 + (wave + 1) * .13);
+      pen.strokeStyle = ink(hue + row * 9 + wave * 24, 70, .40 + (wave + 1) * .23);
+      pen.lineWidth = 1;
+      pen.fill();
+      pen.stroke();
+    }
+  }
+}
+
 const renderers = {
+  interference: drawInterference, prism: drawPrism, tessellation: drawTessellation,
   aurora: drawAurora, pulse: drawPulse, spectrum: drawSpectrum,
   lissajous: drawLissajous, spectrogram: drawSpectrogram, particles: drawParticles
 };
@@ -488,6 +738,7 @@ function frame(now) {
   const elapsed = lastFrame === undefined ? 1 / 60 : Math.min(.1, (now - lastFrame) / 1000);
   lastFrame = now;
   analyze(now, elapsed);
+  updateDirector(now, elapsed);
   sampleSpectrogram(now);
   if (now - lastReadout > 140) {
     readout();
@@ -510,14 +761,25 @@ function frame(now) {
   const activity = reducedMotion.matches ? 0 : intensity * (signal.energy * .65 + signal.beat * .35);
   const tempoRate = rhythm.bpm ? rhythm.bpm / 120 : 1;
   if (!reducedMotion.matches) phase += elapsed * (.18 + activity * 1.35 * tempoRate);
+  const ease = 1 - Math.exp(-elapsed * 5);
+  tilt.x += ((reducedMotion.matches ? 0 : pointer.x) - tilt.x) * ease;
+  tilt.y += ((reducedMotion.matches ? 0 : pointer.y) - tilt.y) * ease;
   const x = width * .5;
-  const y = height * .51;
-  halo(x, y, Math.max(width, height) * .57, [[0, '#242036'], [1, '#100e1a00']]);
-  for (const speck of specks) {
-    pen.fillStyle = '#d9cefd55';
-    pen.fillRect(x + speck.x * width * .49, y + speck.y * height * .47, speck.size, speck.size);
+  const y = height * .50;
+  const active = scene === 'auto' ? automaticScene : scene;
+  if (scale > 0) {
+    halo(x, y, Math.max(width, height) * .61, [[0, '#221c36'], [.57, '#141224'], [1, '#100e1a00']]);
+    const fade = reducedMotion.matches ? 1 : Math.min(1, (now - transitionAt) / 900);
+    if (previousScene && fade < 1) {
+      pen.globalAlpha = 1 - fade;
+      renderers[previousScene](x, y, scale, activity, intensity);
+      pen.globalAlpha = fade;
+    } else {
+      previousScene = undefined;
+    }
+    renderers[active](x, y, scale, activity, intensity);
+    pen.globalAlpha = 1;
   }
-  if (scale > 0) renderers[scene](x, y, scale, activity, intensity);
   requestAnimationFrame(frame);
 }
 

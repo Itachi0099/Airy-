@@ -3,47 +3,78 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0d0e12">
-<title>Airy — Music visualizer</title>
+<meta name="theme-color" content="#0a0b10">
+<title>Airy — Visual Studio</title>
 <link rel="stylesheet" href="style.css">
 <script src="airy.js" defer></script>
 </head>
 <body>
 <div class="shell">
-<header><a class="brand" href="./"><span class="logo" aria-hidden="true">✳</span> airy<span class="brand-dot">.</span></a><span class="header-note">MUSIC VISUALIZER</span></header>
+<header class="header">
+  <a class="brand" href="./"><span aria-hidden="true">✳</span> airy</a>
+  <div class="status" role="status"><i></i><span id="status">Standby</span></div>
+</header>
 <main>
-<div class="intro"><div><h1>Music in motion.</h1><p>Turn the sound around you into light.</p></div><div class="status" role="status"><i></i><span id="status">Standby</span></div></div>
-<div class="workspace">
-<section class="stage" aria-label="Music visualization">
-<canvas id="visual" aria-hidden="true"></canvas>
-<div class="stage-top"><span><b></b> <span id="scene-name">AURORA</span></span><button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button></div>
-<div class="stage-bottom"><span id="source-label">WAITING FOR AUDIO</span><div class="meter" aria-hidden="true"></div></div>
-</section>
-<aside aria-label="Visualizer controls">
-<div class="panel">
-<h2>Audio source</h2>
-<button class="primary" id="mic" type="button">Enable microphone</button>
-<div class="source-options"><button id="demo" type="button">Try demo</button><button id="upload" type="button">Open audio file</button><input id="file" type="file" accept="audio/*" hidden></div>
-<p id="message" role="status">Audio analysis runs on this device.</p>
-</div>
-<div class="panel">
-<h2>Visual style</h2>
-<div class="styles" role="group" aria-label="Visual style">
-<button type="button" data-style="aurora" aria-pressed="true"><i></i>Aurora</button>
-<button type="button" data-style="pulse" aria-pressed="false"><i></i>Pulse</button>
-<button type="button" data-style="spectrum" aria-pressed="false"><i></i>Spectrum</button>
-<button type="button" data-style="lissajous" aria-pressed="false"><i></i>Lissajous</button>
-<button type="button" data-style="spectrogram" aria-pressed="false"><i></i>Spectrogram</button>
-<button type="button" data-style="particles" aria-pressed="false"><i></i>Particles</button>
-</div>
-<label for="intensity">Intensity <output id="intensity-value">65%</output></label><input id="intensity" type="range" min="0" max="100" value="65">
-</div>
-<div class="panel analysis">
-<h2>Audio analysis</h2>
-<dl><div><dt>Tempo</dt><dd id="tempo">—</dd></div><div><dt>Tempo confidence</dt><dd id="tempo-confidence">—</dd></div><div><dt>Energy</dt><dd id="energy">—</dd></div><div><dt>Vibe</dt><dd id="vibe">—</dd></div></dl>
-</div>
-</aside>
-</div>
+  <div class="intro"><h1>Visual Studio<span>.</span></h1><p>Make the music you’re hearing visible.</p></div>
+  <div class="workspace">
+    <section class="performance" aria-label="Performance">
+      <div class="stage" tabindex="0" aria-label="Music visualization. Use arrow keys to bend the geometric scenes.">
+        <canvas id="visual" aria-hidden="true"></canvas>
+        <div class="stage-top">
+          <div class="scene-label"><b></b><span id="scene-name">INTERFERENCE</span></div>
+          <button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button>
+        </div>
+        <div class="stage-bottom"><span id="source-label">WAITING FOR AUDIO</span><div class="meter" aria-hidden="true"></div></div>
+      </div>
+      <div class="analysis" aria-label="Audio analysis">
+        <dl><div><dt>Tempo</dt><dd id="tempo">—</dd></div><div><dt>Confidence</dt><dd id="tempo-confidence">—</dd></div><div><dt>Energy</dt><dd id="energy">—</dd></div><div><dt>Character</dt><dd id="vibe">—</dd></div></dl>
+      </div>
+    </section>
+    <aside aria-label="Studio controls">
+      <section class="panel">
+        <h2>Audio source</h2>
+        <div class="sources">
+          <button class="primary" id="mic" type="button">Enable microphone</button>
+          <button id="tab-audio" type="button">Share tab audio</button>
+          <button id="upload" type="button">Open audio file</button>
+          <button id="demo" type="button">Try demo</button>
+          <input id="file" type="file" accept="audio/*" hidden>
+        </div>
+        <p id="message" role="status">Audio analysis runs on this device.</p>
+        <label for="output-device">Listening on</label>
+        <select id="output-device">
+          <option value="auto">Auto detect</option>
+          <option value="speakers">Speakers</option>
+          <option value="headphones">Headphones</option>
+          <option value="earphones">Earphones / earbuds</option>
+        </select>
+        <p id="device-note">Checking browser output…</p>
+      </section>
+      <section class="panel">
+        <h2>Visual director</h2>
+        <div class="styles" role="group" aria-label="Visual style">
+          <button type="button" data-style="auto" aria-pressed="true">✧ Auto</button>
+          <button type="button" data-style="interference" aria-pressed="false">Interference</button>
+          <button type="button" data-style="prism" aria-pressed="false">Prism</button>
+          <button type="button" data-style="tessellation" aria-pressed="false">Tessellation</button>
+        </div>
+        <p id="director-note">Auto chooses a scene from the sound it hears.</p>
+        <label class="range-label" for="intensity">Intensity <output id="intensity-value">65%</output></label>
+        <input id="intensity" type="range" min="0" max="100" value="65">
+        <details>
+          <summary>Classic visuals</summary>
+          <div class="styles" role="group" aria-label="Classic visual styles">
+            <button type="button" data-style="aurora" aria-pressed="false">Aurora</button>
+            <button type="button" data-style="pulse" aria-pressed="false">Pulse</button>
+            <button type="button" data-style="spectrum" aria-pressed="false">Spectrum</button>
+            <button type="button" data-style="lissajous" aria-pressed="false">Lissajous</button>
+            <button type="button" data-style="spectrogram" aria-pressed="false">Spectrogram</button>
+            <button type="button" data-style="particles" aria-pressed="false">Particles</button>
+          </div>
+        </details>
+      </section>
+    </aside>
+  </div>
 </main>
 </div>
 </body>
