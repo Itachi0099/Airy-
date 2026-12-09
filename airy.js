@@ -7,6 +7,11 @@ const pen = canvas.getContext('2d');
 const micButton = byId('mic');
 const demoButton = byId('demo');
 const tabButton = byId('tab-audio');
+const desktopApp = window.airyDesktop;
+const playbackMode = desktopApp?.capturePlayback ? 'desktop' : 'tab';
+const playbackButtonText = playbackMode === 'desktop' ? 'Capture desktop audio' : 'Share tab audio';
+tabButton.hidden = Boolean(desktopApp && !desktopApp.capturePlayback);
+tabButton.textContent = playbackButtonText;
 const outputDevice = byId('output-device');
 const musicFocus = byId('music-focus');
 const media = navigator.mediaDevices;
@@ -62,12 +67,13 @@ function setMessage(message = 'Audio analysis runs on this device.') {
 
 function showSource() {
   const mode = input?.mode;
-  byId('status').textContent = { mic: 'Listening', demo: 'Demo playing', file: 'File playing', tab: 'Tab audio live' }[mode] ?? 'Standby';
+  byId('status').textContent = { mic: 'Listening', demo: 'Demo playing', file: 'File playing', tab: 'Tab audio live', desktop: 'Desktop audio live' }[mode] ?? 'Standby';
   document.querySelector('.status').dataset.live = stage.dataset.live = String(Boolean(mode));
-  byId('source-label').textContent = { mic: 'LIVE MICROPHONE', demo: 'DEMO AUDIO', file: 'AUDIO FILE', tab: 'TAB AUDIO' }[mode] ?? 'WAITING FOR AUDIO';
+  byId('source-label').textContent = { mic: 'LIVE MICROPHONE', demo: 'DEMO AUDIO', file: 'AUDIO FILE', tab: 'TAB AUDIO', desktop: 'DESKTOP AUDIO' }[mode] ?? 'WAITING FOR AUDIO';
   micButton.textContent = mode === 'mic' ? 'Stop microphone' : 'Enable microphone';
   demoButton.textContent = mode === 'demo' ? 'Stop demo' : 'Try demo';
-  tabButton.textContent = mode === 'tab' ? 'Stop sharing' : 'Share tab audio';
+  tabButton.textContent = mode === playbackMode
+    ? (mode === 'desktop' ? 'Stop desktop capture' : 'Stop sharing') : playbackButtonText;
   byId('upload').textContent = mode === 'file' ? 'Stop audio file' : 'Open audio file';
 }
 
@@ -270,7 +276,7 @@ stage.addEventListener('keydown', event => {
 });
 
 tabButton.onclick = async () => {
-  if (input?.mode === 'tab') {
+  if (input?.mode === playbackMode) {
     ++sourceVersion;
     releaseInput();
     setMessage();
@@ -282,36 +288,49 @@ tabButton.onclick = async () => {
   }
   const version = ++sourceVersion;
   tabButton.disabled = true;
+  const desktop = playbackMode === 'desktop';
   let stream;
+  let captured;
   try {
-    stream = await media.getDisplayMedia({ video: { displaySurface: 'browser' }, audio: { suppressLocalAudioPlayback: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' });
+    const audioOptions = { suppressLocalAudioPlayback: false };
+    captured = await media.getDisplayMedia(desktop
+      ? { video: true, audio: audioOptions, systemAudio: 'include' }
+      : { video: { displaySurface: 'browser' }, audio: audioOptions, systemAudio: 'include', selfBrowserSurface: 'exclude' });
     if (version !== sourceVersion) return;
-    if (!stream.getAudioTracks().length) {
-      setMessage('No audio shared. In the picker, choose the music tab and enable Share audio. If audio sharing is unavailable, open a local audio file.');
+    const audioTracks = captured.getAudioTracks();
+    if (!audioTracks.length) {
+      setMessage(desktop ? 'No playback audio available. Check system capture permissions and try again.'
+        : 'No audio shared. In the picker, choose the music tab and enable Share audio. If audio sharing is unavailable, open a local audio file.');
       return;
     }
+    // Electron requires a screen source to start loopback. The visualizer only needs audio.
+    stream = desktop ? new MediaStream(audioTracks) : captured;
+    if (desktop) captured.getVideoTracks().forEach(track => track.stop());
     const audio = await audioContext();
     if (version !== sourceVersion) return;
-    if (stream.getAudioTracks().every(track => track.readyState === 'ended')) {
-      setMessage('Tab sharing ended before audio started.');
+    if (audioTracks.every(track => track.readyState === 'ended')) {
+      setMessage('Audio sharing ended before audio started.');
       return;
     }
     releaseInput();
-    const active = connect('tab', audio.createMediaStreamSource(stream), audio, stream);
+    const active = connect(playbackMode, audio.createMediaStreamSource(stream), audio, stream);
     for (const track of stream.getTracks()) {
       track.addEventListener('ended', () => {
         if (input !== active) return;
         releaseInput();
-        setMessage('Tab sharing ended.');
+        setMessage(desktop ? 'Desktop capture ended.' : 'Tab sharing ended.');
       });
     }
-    setMessage('Analyzing shared audio. Airy does not use the video.');
-    showScene();
+    setMessage(desktop ? 'Listening to system playback. Other apps on this output may also drive the visuals.'
+      : 'Analyzing shared audio. Airy does not use the video.');
   } catch (error) {
-    if (version === sourceVersion) setMessage(error.name === 'NotAllowedError'
-      ? 'Tab sharing canceled or blocked. Open Airy in its own browser tab and try again, or open a local audio file.' : 'Tab audio could not start. Open a local audio file or try desktop Chrome or Edge.');
+    if (version === sourceVersion) setMessage(desktop
+      ? 'Desktop capture could not start. On macOS, check Privacy & Security for screen and system audio recording permission.'
+      : error.name === 'NotAllowedError'
+        ? 'Tab sharing canceled or blocked. Open Airy in its own browser tab and try again, or open a local audio file.'
+        : 'Tab audio could not start. Open a local audio file or try desktop Chrome or Edge.');
   } finally {
-    if (input?.stream !== stream) stream?.getTracks().forEach(track => track.stop());
+    if (!stream || input?.stream !== stream) captured?.getTracks().forEach(track => track.stop());
     tabButton.disabled = false;
   }
 };
@@ -330,14 +349,15 @@ function describeOutput() {
   const output = automatic ? detectedOutput : outputDevice.value;
   const device = { speakers: 'Speakers', headphones: 'Headphones', earphones: 'Earphones or earbuds' }[output];
   const headphones = output === 'headphones' || output === 'earphones';
-  const canShare = Boolean(media?.getDisplayMedia);
+  const canShare = !tabButton.hidden && Boolean(media?.getDisplayMedia);
   const tip = headphones
-    ? (canShare ? 'Choose Share tab audio and select the playing tab, or open a local file.'
-      : 'Tab sharing is unavailable here. Open a local audio file.')
+    ? (canShare ? (playbackMode === 'desktop' ? 'Choose Capture desktop audio to use the sound from your apps.' : 'Choose Share tab audio and select the playing tab, or open a local file.')
+      : 'Playback capture is unavailable here. Open a local audio file.')
     : 'Use the microphone for sound in the room.';
   byId('device-note').textContent = device
     ? device + (automatic ? ' reported by the browser. ' : ' selected. ') + tip
-    : 'The browser did not report what you’re listening on. Select your device above.';
+    : (playbackMode === 'desktop' ? 'Desktop capture works with speakers or headphones.'
+      : 'The browser did not report what you’re listening on. Select your device above.');
   micButton.classList.toggle('primary', !headphones);
   tabButton.classList.toggle('primary', headphones && canShare);
   byId('upload').classList.toggle('primary', headphones && !canShare);
