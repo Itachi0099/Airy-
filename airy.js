@@ -4,6 +4,9 @@ const byId = id => document.getElementById(id);
 const canvas = byId('visual');
 const stage = canvas.parentElement;
 const pen = canvas.getContext('2d');
+const visualCanvas = byId('visual-engine');
+const visualEngine = createVisualEngine(visualCanvas);
+const visualModes = { interference: 0, prism: 1, tessellation: 2 };
 const micButton = byId('mic');
 const demoButton = byId('demo');
 const tabButton = byId('tab-audio');
@@ -34,7 +37,7 @@ let transitionAt = 0;
 let profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
 let pointer = { x: 0, y: 0 };
 let tilt = { x: 0, y: 0 };
-const sceneNames = { auto: 'Auto', interference: 'Interference', prism: 'Prism', tessellation: 'Tessellation' };
+const sceneNames = { auto: 'Auto', interference: 'Chrome', prism: 'Vault', tessellation: 'Relief' };
 let lastReadout = 0;
 let phase = 0;
 let lastFrame;
@@ -251,7 +254,7 @@ function showScene() {
   const active = scene === 'auto' ? automaticScene : scene;
   byId('scene-name').textContent = (sceneNames[active] ?? active).toUpperCase();
   byId('director-note').textContent = scene === 'auto'
-    ? (input ? 'Auto matches scenes to rhythm and texture.' : 'Auto chooses a scene from the sound it hears.')
+    ? (input ? 'Auto chooses a form from the track’s rhythm and texture.' : 'Play audio to shape the material in real time.')
     : (sceneNames[scene] ? 'Move across the stage or use arrow keys to bend the geometry.' : '');
 }
 
@@ -948,16 +951,6 @@ function frame(now) {
   }
   const width = stage.clientWidth;
   const height = stage.clientHeight;
-  const ratio = Math.min(2, devicePixelRatio || 1);
-  const pixelWidth = Math.round(width * ratio);
-  const pixelHeight = Math.round(height * ratio);
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth;
-    canvas.height = pixelHeight;
-  }
-  pen.setTransform(ratio, 0, 0, ratio, 0, 0);
-  pen.fillStyle = '#100e1a';
-  pen.fillRect(0, 0, width, height);
   const scale = Math.min(width, height * 1.24);
   const intensity = Number(byId('intensity').value) / 100;
   const activity = reducedMotion.matches ? 0 : intensity * (signal.energy * .65 + signal.beat * .35);
@@ -969,6 +962,27 @@ function frame(now) {
   const x = width * .5;
   const y = height * .50;
   const active = scene === 'auto' ? automaticScene : scene;
+  const rendered = visualModes[active] !== undefined && Boolean(visualEngine?.draw(width, height,
+    visualModes[active], phase, tilt, signal, input?.frequencies, intensity, !reducedMotion.matches));
+  visualCanvas.hidden = !rendered;
+  canvas.hidden = rendered;
+  if (rendered) {
+    const progress = Math.min(1, (now - transitionAt) / 450);
+    visualCanvas.style.opacity = previousScene && !reducedMotion.matches ? .48 + progress * .52 : 1;
+    if (progress >= 1) previousScene = undefined;
+    requestAnimationFrame(frame);
+    return;
+  }
+  const ratio = Math.min(2, devicePixelRatio || 1);
+  const pixelWidth = Math.round(width * ratio);
+  const pixelHeight = Math.round(height * ratio);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+  pen.fillStyle = '#100e1a';
+  pen.fillRect(0, 0, width, height);
   if (scale > 0) {
     halo(x, y, Math.max(width, height) * .61, [[0, '#221c36'], [.57, '#141224'], [1, '#100e1a00']]);
     const fade = reducedMotion.matches ? 1 : Math.min(1, (now - transitionAt) / 900);

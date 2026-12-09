@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0a0b10">
 <title>Airy — Visual Studio</title>
 <link rel="stylesheet" href="style.css">
+<script src="visuals.js" defer></script>
 <script src="airy.js" defer></script>
 </head>
 <body>
@@ -20,8 +21,9 @@
     <section class="performance" aria-label="Performance">
       <div class="stage" tabindex="0" aria-label="Music visualization. Use arrow keys to bend the geometric scenes.">
         <canvas id="visual" aria-hidden="true"></canvas>
+        <canvas id="visual-engine" aria-hidden="true" hidden></canvas>
         <div class="stage-top">
-          <div class="scene-label"><b></b><span id="scene-name">INTERFERENCE</span></div>
+          <div class="scene-label"><b></b><span id="scene-name">CHROME</span></div>
           <button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button>
         </div>
         <div class="stage-bottom"><span id="source-label">WAITING FOR AUDIO</span><div class="meter" aria-hidden="true"></div></div>
@@ -63,9 +65,9 @@
         <h2>Visual director</h2>
         <div class="styles" role="group" aria-label="Visual style">
           <button type="button" data-style="auto" aria-pressed="true">✧ Auto</button>
-          <button type="button" data-style="interference" aria-pressed="false">Interference</button>
-          <button type="button" data-style="prism" aria-pressed="false">Prism</button>
-          <button type="button" data-style="tessellation" aria-pressed="false">Tessellation</button>
+          <button type="button" data-style="interference" aria-pressed="false">Chrome</button>
+          <button type="button" data-style="prism" aria-pressed="false">Vault</button>
+          <button type="button" data-style="tessellation" aria-pressed="false">Relief</button>
         </div>
         <p id="director-note">Auto chooses a scene from the sound it hears.</p>
         <label class="range-label" for="intensity">Intensity <output id="intensity-value">65%</output></label>

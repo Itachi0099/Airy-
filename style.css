@@ -20,6 +20,7 @@ p { margin: 8px 0 0; color: var(--muted); }
 .stage { position: relative; min-height: clamp(430px, 68vh, 740px); overflow: hidden; isolation: isolate; background: #0c0b16; }
 .stage:focus-visible { outline-offset: -3px; }
 canvas { touch-action: pan-y; position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+canvas[hidden] { display: none; }
 .stage-top, .stage-bottom { position: absolute; inset-inline: 15px; display: flex; justify-content: space-between; align-items: center; gap: 10px; color: #e5e0f5; font: 11px var(--mono); letter-spacing: .09em; pointer-events: none; }
 .stage-top { top: 15px; }
 .stage-bottom { bottom: 15px; }
