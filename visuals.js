@@ -12,12 +12,10 @@ function createVisualEngine(canvas) {
   const fragment = `
     precision highp float;
     uniform vec2 resolution;
-    uniform vec2 pointer;
     uniform vec4 levels;
     uniform float time;
-    uniform float scene;
     uniform float liveMotion;
-    uniform vec2 performanceCue;
+    uniform vec4 performanceCue;
     uniform sampler2D spectrum;
     const float PI = 3.14159265;
 
@@ -26,126 +24,9 @@ function createVisualEngine(canvas) {
       return mat2(c, -s, s, c);
     }
 
-    float torus(vec3 p, float radius, float thickness) {
-      return length(vec2(length(p.xy) - radius, p.z)) - thickness;
-    }
-
-    float boxDistance(vec3 q) {
-      return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
-    }
-
-    float frameBox(vec3 p, float scale, float depth, float edge) {
-      vec3 q = abs(p) - vec3(scale, scale, depth);
-      vec3 r = abs(q + edge) - edge;
-      return min(boxDistance(vec3(q.x, r.y, r.z)),
-             min(boxDistance(vec3(r.x, q.y, r.z)),
-                 boxDistance(vec3(r.x, r.y, q.z)))) - 0.012;
-    }
-
-    float shape(vec3 p) {
-      if (scene < .5) {
-        p.yz = rotate(.47 + pointer.y * .33 + sin(time * .63) * .17) * p.yz;
-        p.xz = rotate(pointer.x * .42 + sin(time * .36) * .25) * p.xz;
-        float a = atan(p.y, p.x + .00001);
-        float r = .77 + .17 * levels.x;
-        p.z += cos(a * 3.0 + time * 1.2) * (.09 + levels.y * .22);
-        float twist = (sin(a * 5.0 - time) + cos(a * 8.0 + time * .6) * .55) * (.028 + levels.z * .055);
-        float body = torus(p, r + twist, .155 + levels.w * .045);
-        vec3 ring = p;
-        ring.yz = rotate(-.46) * ring.yz;
-        float inset = torus(ring, r * .67, .040 + levels.y * .025);
-        return min(body, inset) * .76;
-      }
-      if (scene < 1.5) {
-        p.xy = rotate(.26 + pointer.x * .28 + time * .33) * p.xy;
-        p.yz = rotate(pointer.y * .33 + .12) * p.yz;
-        float distance = 4.0;
-        for (int i = 0; i < 7; i++) {
-          float k = float(i);
-          vec3 q = p;
-          q.z -= (k - 3.0) * .17;
-          q.xy = rotate(k * (.12 + levels.y * .12) + sin(time + k * .31) * .2) * q.xy;
-          float size = .92 - k * .105 + levels.x * .13 + sin(k * 1.4 + time * 2.0) * levels.w * .065;
-          distance = min(distance, frameBox(q, size, .055, .027 + levels.z * .022));
-        }
-        return distance * .93;
-      }
-      p.yz = rotate(-.57 + pointer.y * .34) * p.yz;
-      p.xz = rotate(.26 + pointer.x * .38) * p.xz;
-      p.xy = rotate(time * .34) * p.xy;
-      float a = atan(p.y, p.x + .00001);
-      float r = length(p.xy);
-      float folds = cos(a * 9.0 + r * (10.0 + levels.z * 8.0) - time * 2.0);
-      p.z -= folds * (.10 + levels.y * .17) * smoothstep(.09, .53, r);
-      p.z += cos(r * 7.0 + time * .75) * .13;
-      float outline = r - (.95 + levels.x * .15 + .085 * cos(a * 6.0 + time));
-      return (length(max(vec2(outline, abs(p.z) - .05), 0.0))
-        + min(max(outline, abs(p.z) - .05), 0.0) - .025) * .57;
-    }
-
-    vec3 normal(vec3 p) {
-      vec2 e = vec2(.0028, 0.0);
-      return normalize(vec3(shape(p + e.xyy) - shape(p - e.xyy),
-                            shape(p + e.yxy) - shape(p - e.yxy),
-                            shape(p + e.yyx) - shape(p - e.yyx)));
-    }
-
-    vec3 palette(float f) {
-      if (scene < .5) return mix(vec3(.06,.34,.64), vec3(.94,.25,.53), f);
-      if (scene < 1.5) return mix(vec3(.16,.21,.74), vec3(.59,1.0,.58), f);
-      return mix(vec3(.82,.13,.045), vec3(1.0,.73,.34), f);
-    }
-
     float beam(float distance, float width) {
       float x = distance / width;
       return exp(-x * x);
-    }
-
-    vec3 liveSet(vec2 uv) {
-      vec2 p = uv + pointer * vec2(.18, -.16);
-      float radius = length(p);
-      float angle = atan(p.y, p.x + .00001);
-      float band = texture2D(spectrum, vec2(fract(angle / (2.0 * PI) + .5), .5)).r;
-      float accent = levels.w * (.25 + liveMotion * .4);
-      if (scene < 3.5) {
-        // A moving angular tunnel with rails that bend toward bass transients.
-        vec2 q = rotate(.13 * sin(time * .6)) * p;
-        float turn = abs(q.x) + abs(q.y) * (.84 + levels.y * .28);
-        float depth = log(1.0 + turn * 5.5) * (4.0 + levels.x * .7);
-        float stripes = beam(sin(depth - time * 1.25 - accent * .35), .13 + band * .10);
-        float spokes = beam(sin(angle * 8.0 + radius * (1.2 + levels.y)), .27);
-        float rim = beam(turn - .83 - levels.x * .16, .028);
-        vec3 cyan = vec3(.08, .55, .78);
-        vec3 violet = vec3(.42, .15, .86);
-        vec3 glow = mix(cyan, violet, .5 + .5 * sin(depth * .74 + angle * 2.0));
-        vec3 color = vec3(.017,.024,.042) + glow * (.11 + .37 * stripes + .23 * spokes + .3 * rim);
-        return color * (.72 + .22 * exp(-radius * radius));
-      }
-      if (scene < 4.5) {
-        // Side-lit club beams and speaker rings, with a low-lit background.
-        float beams = 0.0;
-        for (int i = 0; i < 9; i++) {
-          float k = float(i) - 4.0;
-          float sweep = sin(time * .66 + k * .52) * (.13 + levels.y * .18);
-          float d = (p.x - (k * .19 + sweep) * (p.y + .57)) + k * .044;
-          beams += beam(d, .018 + band * .016);
-        }
-        float ring = beam(sin(radius * 16.0 - time * 1.1 - levels.x * 1.25), .15);
-        float floorGlow = exp(-abs(p.y + .22) * 3.5);
-        vec3 amber = vec3(.83,.46,.14);
-        vec3 purple = vec3(.27,.19,.54);
-        return vec3(.023,.017,.035) + amber * min(.42, beams * (.09 + accent * .08)) * floorGlow
-          + purple * ring * .24 * exp(-radius * radius * .54) + amber * floorGlow * .10;
-      }
-      // Folded polar coordinates form a living kaleidoscope from the frequency spectrum.
-      float symmetry = abs(sin(angle * (6.0 + levels.z * 1.1) + time * .63));
-      float weave = sin(radius * (17.0 + levels.y * 8.0) + symmetry * (5.0 + levels.x * 2.2) - time * 1.5);
-      float contour = beam(weave, .20 + accent * .08);
-      float petals = beam(sin(angle * 6.0 - radius * 5.5 + time * .54), .31);
-      float lattice = .5 + .5 * cos(weave * 2.4 + symmetry * 6.0 - radius * 2.0 + band * 2.6);
-      vec3 ink = mix(vec3(.28,.17,.67), vec3(.10,.68,.57), lattice);
-      return vec3(.020,.016,.038) + ink * (.16 + .32 * contour + .23 * petals)
-        * (.62 + .35 * exp(-radius * radius * .56));
     }
 
     vec3 printPalette(float index, float level) {
@@ -161,17 +42,58 @@ function createVisualEngine(canvas) {
       return mix(mix(dark, middle, smoothstep(.1,.67,level)), light, smoothstep(.55,1.0,level));
     }
 
-    vec3 cueImage(vec2 p, float index) {
-      float motif = mod(index, 4.0);
+    vec3 laserArray(vec2 p, float bass, float mid, float beat, float spin) {
+      vec3 pigment = vec3(.024,.018,.056);
+      float arch = 1.0 - smoothstep(.05, 1.55, abs(p.y + .37));
+      float fan = 0.0;
+      float opposing = 0.0;
+      for (int i = 0; i < 11; i++) {
+        float k = float(i) - 5.0;
+        float sweep = sin(time * 1.8 + spin) * (.12 + liveMotion * .24) + mid * .09;
+        float d = p.x + .84 - (k * .17 + sweep) * (p.y + 1.7);
+        float e = p.x - .84 + (k * .16 + sweep) * (p.y + 1.7);
+        fan += beam(d, .016 + bass * .013);
+        opposing += beam(e, .021);
+      }
+      float horizon = beam(p.y + .47 + bass * .18, .085);
+      float haze = exp(-length(p * vec2(.8, 2.7) + vec2(0.0,.42)));
+      float fixtures = beam(abs(p.x) - .84, .12) * beam(p.y + .77, .10);
+      pigment += vec3(.22,.83,.68) * fan * arch * (.31 + beat * .13);
+      pigment += vec3(.52,.32,.94) * opposing * arch * .29;
+      pigment += vec3(.28,.13,.46) * (horizon * .24 + haze * .18);
+      pigment += vec3(.24,.69,.65) * fixtures * .56;
+      return min(pigment, vec3(.73));
+    }
+
+    vec3 warehouse(vec2 p, float bass, float mid, float accent, float spin) {
+      vec2 axes = rotate(.66 + sin(time * .42 + spin) * .15) * p;
+      float run = axes.x - time * (1.12 + liveMotion * 1.2);
+      float rail = beam(sin(axes.y * (13.0 + bass * 8.0) + mid * .7 * sin(run * 2.0)), .24);
+      float fixture = beam(sin(run * 5.2 + sin(axes.y * 3.0)), .47);
+      float shutter = smoothstep(-.6,.54,cos(run * 2.0 - abs(axes.y) * 4.9));
+      vec3 cold = vec3(.13,.37,.73);
+      vec3 hot = vec3(.91,.46,.085);
+      float depth = log(1.0 + 2.2 * length(p * vec2(.73,1.0)));
+      float truss = beam(sin(depth * 13.0 - time * 1.3), .20);
+      float braces = beam(sin(atan(p.y, p.x + .00001) * 4.0 + depth * 2.2 + spin), .29);
+      float spill = exp(-length(p) * .8);
+      return vec3(.028,.024,.043) + cold * rail * (.24 + fixture * .35 + accent * .14)
+        + hot * shutter * rail * fixture * .58 + cold * shutter * .073
+        + mix(cold, hot, fixture) * truss * braces * (.25 + spill * .38);
+    }
+
+    vec3 cueImage(vec2 p, float index, float motif) {
       float spin = index * 2.39996;
       float bass = levels.x;
       float mid = levels.y;
       float treble = levels.z;
       float accent = levels.w * (.3 + .36 * liveMotion);
-      vec2 q = rotate(.38 * sin(spin) + .11 * sin(spin - time * .17)) * (p + pointer * vec2(.18,-.15));
+      vec2 q = rotate(.38 * sin(spin) + .11 * sin(spin - time * .17)) * p;
       float radius = length(q);
       float angle = atan(q.y, q.x + .00001);
       float spectrumBand = texture2D(spectrum, vec2(fract(angle / (2.0 * PI) + spin), .5)).r;
+      if (motif >= 4.5) return warehouse(q, bass, mid, accent, spin);
+      if (motif >= 3.5) return laserArray(q, bass, mid, accent, spin);
       float pattern;
       float detail;
       if (motif < .5) {
@@ -209,60 +131,12 @@ function createVisualEngine(canvas) {
 
     void main() {
       vec2 uv = (2.0 * gl_FragCoord.xy - resolution) / min(resolution.x, resolution.y);
-      if (scene >= 5.5) {
-        float index = performanceCue.x;
-        float fade = smoothstep(0.0, 1.55, performanceCue.y);
-        vec3 color = cueImage(uv, index);
-        if (index > .5 && fade < .999) color = mix(cueImage(uv, index - 1.0), color, fade);
-        gl_FragColor = vec4(color, 1.0);
-        return;
+      float index = performanceCue.x;
+      float fade = smoothstep(0.0, 1.55, performanceCue.y);
+      vec3 color = cueImage(uv, index, performanceCue.z);
+      if (index > .5 && fade < .999) {
+        color = mix(cueImage(uv, index - 1.0, performanceCue.w), color, fade);
       }
-      if (scene >= 2.5) {
-        gl_FragColor = vec4(pow(liveSet(uv), vec3(.84)), 1.0);
-        return;
-      }
-      vec3 ray = normalize(vec3(uv * .67, -1.8));
-      vec3 origin = vec3(0.0, 0.0, 3.45);
-      vec3 color = vec3(.014,.014,.027);
-      float aura = exp(-dot(uv, uv) * 1.45);
-      color += palette(.63) * aura * .064;
-      float grid = smoothstep(.96, 1.0, cos(uv.x * 83.0)) * smoothstep(.88, 1.0, cos(uv.y * 83.0));
-      color += vec3(grid * .033 * aura);
-      float travel = 1.65;
-      float near = 2.0;
-      bool hit = false;
-      vec3 p = origin;
-      for (int i = 0; i < 64; i++) {
-        p = origin + ray * travel;
-        float d = shape(p);
-        near = min(near, abs(d));
-        if (d < .0026) { hit = true; break; }
-        travel += d;
-        if (travel > 5.0) break;
-      }
-      color += palette(.29) * exp(-near * 32.0) * (.11 + levels.w * .14);
-      if (hit) {
-        vec3 n = normal(p);
-        vec3 light = normalize(vec3(-.7, 1.0, 1.3));
-        vec3 view = -ray;
-        vec3 reflection = reflect(ray, n);
-        float diffuse = max(.0, dot(n, light));
-        float rim = pow(1.0 - max(.0, dot(view, n)), 2.2);
-        float gloss = pow(max(.0, dot(reflect(-light, n), view)), 29.0);
-        float strip = exp(-abs(reflection.y - .46 + reflection.x * .42) * 15.0);
-        float strip2 = exp(-abs(reflection.x + .76 - reflection.z * .2) * 12.0);
-        float a = atan(p.y, p.x + .00001) / (2.0 * PI) + .5;
-        float energy = texture2D(spectrum, vec2(a, .5)).r;
-        float bands = .5 + .5 * cos(11.0 * length(p.xy) - p.z * 21.0 + time + energy * 6.0);
-        vec3 metal = palette(smoothstep(.02,.98,bands * .65 + energy * .35));
-        color = metal * (.17 + diffuse * .51 + rim * .49);
-        color += vec3(.79,.9,1.0) * (gloss * 1.2 + strip * .38);
-        color += palette(.87) * strip2 * .57;
-        color += metal * energy * (rim * .38 + bands * .25);
-      }
-      float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233))) * 43758.5453);
-      color = 1.0 - exp(-color * 1.38);
-      color = pow(color, vec3(.83)) + (grain - .5) * .018;
       gl_FragColor = vec4(color, 1.0);
     }
   `;
@@ -297,7 +171,7 @@ function createVisualEngine(canvas) {
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(position);
 
-    uniforms = Object.fromEntries(['resolution', 'pointer', 'levels', 'time', 'scene', 'spectrum', 'liveMotion', 'performanceCue']
+    uniforms = Object.fromEntries(['resolution', 'levels', 'time', 'spectrum', 'liveMotion', 'performanceCue']
       .map(name => [name, gl.getUniformLocation(program, name)]));
     audioBands = new Uint8Array(64);
     texture = gl.createTexture();
@@ -328,7 +202,7 @@ function createVisualEngine(canvas) {
   let averageFrameTime = 1 / 60;
   let frames = 0;
   return {
-    draw(width, height, scene, time, pointer, levels, frequencies, intensity, motion, highEnergy = false, elapsed = 1 / 60, cue = null) {
+    draw(width, height, time, levels, frequencies, intensity, motion, highEnergy = false, elapsed = 1 / 60, cue = null) {
       if (!program || gl.isContextLost() || !width || !height) return false;
       averageFrameTime += (elapsed - averageFrameTime) * .12;
       if (++frames % 15 === 0) {
@@ -350,14 +224,12 @@ function createVisualEngine(canvas) {
       }
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, audioBands.length, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, audioBands);
       gl.uniform2f(uniforms.resolution, w, h);
-      gl.uniform2f(uniforms.pointer, pointer.x, pointer.y);
       const geometry = motion ? intensity : 0;
       gl.uniform4f(uniforms.levels, levels.bass * geometry, levels.energy * geometry,
         levels.high * geometry, levels.beat * geometry);
       gl.uniform1f(uniforms.time, time);
-      gl.uniform1f(uniforms.scene, scene);
       gl.uniform1f(uniforms.liveMotion, highEnergy && motion ? 1 : 0);
-      gl.uniform2f(uniforms.performanceCue, cue?.index ?? 0, cue?.age ?? 0);
+      gl.uniform4f(uniforms.performanceCue, cue.index, motion ? cue.age : 2, cue.motif, cue.previousMotif);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return true;
     }

@@ -19,7 +19,7 @@
   <div class="intro"><h1>Visual Studio<span>.</span></h1><p>Make the music you’re hearing visible.</p></div>
   <div class="workspace">
     <section class="performance" aria-label="Performance">
-      <div class="stage" tabindex="0" aria-label="Music visualization. Use arrow keys to bend the geometric scenes.">
+      <div class="stage" aria-label="Music visualization">
         <canvas id="visual" aria-hidden="true"></canvas>
         <canvas id="visual-engine" aria-hidden="true" hidden></canvas>
         <div class="stage-top">
@@ -62,20 +62,12 @@
         <p id="device-note">Checking browser output…</p>
       </section>
       <section class="panel">
-        <h2>Visual director</h2>
-        <div class="styles" role="group" aria-label="Visual style">
-          <button type="button" data-style="vj" aria-pressed="true">VJ Set</button>
-          <button type="button" data-style="auto" aria-pressed="false">✧ Auto</button>
-          <button type="button" data-style="interference" aria-pressed="false">Chrome</button>
-          <button type="button" data-style="prism" aria-pressed="false">Vault</button>
-          <button type="button" data-style="tessellation" aria-pressed="false">Relief</button>
-          <button type="button" data-style="rave" aria-pressed="false">Rave</button>
-          <button type="button" data-style="club" aria-pressed="false">Club</button>
-          <button type="button" data-style="psychedelic" aria-pressed="false">Psychedelic</button>
-        </div>
+        <h2>VJ Set</h2>
         <p id="director-note">Start audio to begin the set. The visuals change with the music.</p>
         <label class="range-label" for="intensity">Intensity <output id="intensity-value">65%</output></label>
         <input id="intensity" type="range" min="0" max="100" value="65">
+        <label class="range-label" for="visual-speed">Visual speed <output id="speed-value" for="visual-speed">1×</output></label>
+        <input id="visual-speed" type="range" min="25" max="200" step="5" value="100" aria-valuetext="1 times">
         <label for="music-profile">Music profile</label>
         <select id="music-profile">
           <option value="auto">Detect from audio</option>
@@ -85,17 +77,6 @@
         </select>
         <p id="photosensitivity">Photosensitivity warning. Bright moving patterns may affect people with photosensitive epilepsy.</p>
         <button id="live-motion" type="button" aria-pressed="false" aria-describedby="photosensitivity">Enable high-energy motion</button>
-        <details>
-          <summary>Classic visuals</summary>
-          <div class="styles" role="group" aria-label="Classic visual styles">
-            <button type="button" data-style="aurora" aria-pressed="false">Aurora</button>
-            <button type="button" data-style="pulse" aria-pressed="false">Pulse</button>
-            <button type="button" data-style="spectrum" aria-pressed="false">Spectrum</button>
-            <button type="button" data-style="lissajous" aria-pressed="false">Lissajous</button>
-            <button type="button" data-style="spectrogram" aria-pressed="false">Spectrogram</button>
-            <button type="button" data-style="particles" aria-pressed="false">Particles</button>
-          </div>
-        </details>
       </section>
     </aside>
   </div>
@@ -103,7 +84,7 @@
 </div>
 <dialog id="motion-warning" aria-labelledby="motion-title" aria-describedby="motion-description">
   <h2 id="motion-title">Photosensitivity warning</h2>
-  <p id="motion-description">High-energy motion adds faster movement and stronger beat accents. Bright moving patterns may affect people with photosensitive epilepsy. Use Pause visuals on the stage to stop movement at any time.</p>
+  <p id="motion-description">High-energy motion adds fast movement, sweeping beams, and stronger beat accents. Bright moving patterns may affect people with photosensitive epilepsy. Use Pause visuals on the stage to stop movement at any time.</p>
   <form method="dialog" class="dialog-actions">
     <button value="cancel" autofocus>Keep gentle motion</button>
     <button value="enable" class="primary">Enable high-energy motion</button>

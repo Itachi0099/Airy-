@@ -6,7 +6,6 @@ const stage = canvas.parentElement;
 const pen = canvas.getContext('2d');
 const visualCanvas = byId('visual-engine');
 const visualEngine = createVisualEngine(visualCanvas);
-const visualModes = { interference: 0, prism: 1, tessellation: 2, rave: 3, club: 4, psychedelic: 5, vj: 6 };
 const micButton = byId('mic');
 const demoButton = byId('demo');
 const tabButton = byId('tab-audio');
@@ -18,7 +17,6 @@ tabButton.textContent = playbackButtonText;
 const outputDevice = byId('output-device');
 const musicFocus = byId('music-focus');
 const media = navigator.mediaDevices;
-const styles = [...document.querySelectorAll('[data-style]')];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const meter = Array.from({ length: 18 }, () => document.createElement('i'));
 document.querySelector('.meter').append(...meter);
@@ -27,41 +25,26 @@ let context;
 let input;
 let pendingMic = false;
 let sourceVersion = 0;
-let scene = 'vj';
 const musicProfile = byId('music-profile');
+const speedControl = byId('visual-speed');
 let highEnergyMotion = false;
 let visualsPaused = false;
-let automaticScene = 'interference';
-let candidateScene = '';
-let candidateSince = 0;
-let autoChanged = -Infinity;
-let previousScene;
-let transitionAt = 0;
 let profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
-let pointer = { x: 0, y: 0 };
-let tilt = { x: 0, y: 0 };
-const motifs = ['Ink', 'Prism Field', 'Signal', 'Lattice'];
-const newPerformance = () => ({ index: 0, age: 0, beats: 0, lastBeat: -Infinity });
+const motifs = ['Ink', 'Prism Field', 'Signal', 'Lattice', 'Laser Array', 'Warehouse'];
+const cueOrders = {
+  balanced: [0, 1, 4, 2, 5, 3],
+  rave: [4, 2, 5, 1, 4, 3],
+  club: [5, 0, 4, 3, 2, 1],
+  psychedelic: [1, 3, 4, 0, 2, 5]
+};
+function newPerformance() {
+  const first = (cueOrders[musicProfile.value] ?? cueOrders.balanced)[0];
+  return { index: 0, motif: first, previousMotif: first, age: 0, beats: 0, lastBeat: -Infinity };
+}
 let performanceSet = newPerformance();
-const sceneNames = { vj: 'VJ Set', auto: 'Auto', interference: 'Chrome', prism: 'Vault', tessellation: 'Relief', rave: 'Rave', club: 'Club', psychedelic: 'Psychedelic' };
 let lastReadout = 0;
 let phase = 0;
 let lastFrame;
-let spectrogramColumn = 0;
-let lastSpectrogramSample = -Infinity;
-const spectrogram = document.createElement('canvas');
-spectrogram.width = 192;
-spectrogram.height = 96;
-const spectrogramPen = spectrogram.getContext('2d');
-const spectrogramSlice = spectrogramPen.createImageData(1, spectrogram.height);
-const spectrogramColors = Array.from({ length: 256 }, (_, value) => {
-  const strength = (value / 255) ** 1.5;
-  return [
-    18 + 237 * Math.min(1, strength * 1.9),
-    12 + 237 * strength ** 2,
-    29 + 121 * Math.sin(strength * Math.PI) + 115 * strength ** 3
-  ];
-});
 const signal = { energy: 0, bass: 0, high: 0, beat: 0 };
 const onsetBands = [[40, 175], [175, 900], [900, 2800], [2800, 9000]];
 const newRhythm = () => ({
@@ -104,14 +87,7 @@ function releaseInput() {
   rhythm = newRhythm();
   profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
   performanceSet = newPerformance();
-  automaticScene = 'interference';
-  candidateScene = '';
-  autoChanged = -Infinity;
-  previousScene = undefined;
   showScene();
-  spectrogramPen.clearRect(0, 0, spectrogram.width, spectrogram.height);
-  spectrogramColumn = 0;
-  lastSpectrogramSample = -Infinity;
   showSource();
   readout();
 }
@@ -257,32 +233,25 @@ byId('file').onchange = event => {
   if (file) play('file', file);
 };
 byId('intensity').oninput = event => { byId('intensity-value').value = event.target.value + '%'; };
+speedControl.oninput = () => {
+  const speed = Number(speedControl.value) / 100;
+  byId('speed-value').value = speed + '×';
+  speedControl.setAttribute('aria-valuetext', speed + ' times');
+};
 function showScene() {
-  const active = scene === 'auto' ? (musicProfile.value === 'auto' ? automaticScene : musicProfile.value) : scene;
-  byId('scene-name').textContent = active === 'vj' && input
-    ? 'VJ SET · ' + motifs[performanceSet.index % motifs.length].toUpperCase()
-    : (sceneNames[active] ?? active).toUpperCase();
-  if (active === 'vj') {
-    byId('director-note').textContent = input
-      ? 'The set moves between full-screen compositions as the music plays.'
-      : 'Start audio to begin the set. The visuals change with the music.';
-    return;
-  }
-  byId('director-note').textContent = scene === 'auto'
-    ? (musicProfile.value !== 'auto' ? 'Following your music profile.' : input ? 'Auto estimates a style from rhythm and texture.' : 'Play audio to shape the visuals in real time.')
-    : (sceneNames[scene] ? 'Move across the stage or use arrow keys to bend the geometry.' : '');
+  byId('scene-name').textContent = input
+    ? 'VJ SET · ' + motifs[performanceSet.motif].toUpperCase() : 'VJ SET';
+  byId('director-note').textContent = input
+    ? 'The set moves between full-screen compositions as the music plays.'
+    : 'Start audio to begin the set. The visuals change with the music.';
 }
 
-for (const button of styles) {
-  button.onclick = () => {
-    scene = button.dataset.style;
-    previousScene = undefined;
-    showScene();
-    for (const option of styles) option.setAttribute('aria-pressed', String(button === option));
-  };
-}
-
-musicProfile.onchange = () => styles.find(button => button.dataset.style === 'auto').click();
+musicProfile.onchange = () => {
+  if (visualsPaused || reducedMotion.matches) return;
+  if (!input) performanceSet = newPerformance();
+  else nextCue((cueOrders[musicProfile.value] ?? cueOrders[detectMusicProfile()])[0]);
+  showScene();
+};
 
 const motionButton = byId('live-motion');
 const warning = byId('motion-warning');
@@ -315,27 +284,6 @@ pauseButton.onclick = () => {
   pauseButton.title = label;
   pauseButton.textContent = visualsPaused ? '▶' : 'Ⅱ';
 };
-
-stage.addEventListener('pointermove', event => {
-  const bounds = stage.getBoundingClientRect();
-  pointer = { x: (event.clientX - bounds.left) / bounds.width * 2 - 1,
-    y: (event.clientY - bounds.top) / bounds.height * 2 - 1 };
-});
-const resetPointer = () => { pointer = { x: 0, y: 0 }; };
-stage.addEventListener('pointerleave', resetPointer);
-stage.addEventListener('pointerup', event => { if (event.pointerType === 'touch') resetPointer(); });
-stage.addEventListener('pointercancel', resetPointer);
-stage.addEventListener('blur', resetPointer);
-stage.addEventListener('keydown', event => {
-  if (event.target !== stage) return;
-  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
-  if (!move) return;
-  event.preventDefault();
-  pointer = {
-    x: Math.max(-1, Math.min(1, pointer.x + move[0] * .2)),
-    y: Math.max(-1, Math.min(1, pointer.y + move[1] * .2))
-  };
-});
 
 tabButton.onclick = async () => {
   if (input?.mode === playbackMode) {
@@ -710,207 +658,21 @@ function halo(x, y, radius, stops) {
   pen.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 
-function drawAurora(x, y, scale, activity) {
-  halo(x - scale * .10, y + scale * .05, scale * .49,
-    [[0, '#110b25'], [.36, '#25134d'], [.65, '#432674'], [1, '#32156e00']]);
-  pen.globalCompositeOperation = 'screen';
-  for (let thread = 0; thread < 53; thread++) {
-    const layer = thread / 52;
-    const hue = 246 + 72 * layer + signal.high * 30;
-    pen.strokeStyle = 'hsla(' + hue + ', 92%, ' + (52 + 21 * layer) + '%, ' + (.055 + .22 * Math.sin(layer * Math.PI)) + ')';
-    pen.lineWidth = 1;
-    pen.beginPath();
-    for (let point = 0; point <= 160; point++) {
-      const a = point / 160 * Math.PI * 2;
-      const radius = scale * (.23 + layer * .07 + activity * .054 +
-        .048 * Math.sin(a * 2 + layer * 4 + phase) +
-        .033 * Math.sin(a * 3 - phase * .75 + layer * 2) +
-        .018 * Math.cos(a * 5 + layer * 5));
-      const px = x + Math.cos(a) * radius * 1.19;
-      const py = y + Math.sin(a) * radius * .83 + Math.cos(a * 2 + layer * 3 + phase) * scale * .046;
-      if (point === 0) pen.moveTo(px, py);
-      else pen.lineTo(px, py);
-    }
-    pen.closePath();
-    pen.stroke();
-  }
-  pen.globalCompositeOperation = 'source-over';
-}
-
-function drawPulse(x, y, scale, activity) {
-  halo(x, y, scale * .57, [[0, '#5a1e3a'], [.45, '#391530'], [1, '#39153000']]);
-  for (let ring = 0; ring < 17; ring++) {
-    const spread = (ring / 17 + phase * .13) % 1;
-    pen.strokeStyle = 'hsla(' + (322 + spread * 50) + ', 90%, 70%, ' + ((1 - spread) * .72) + ')';
-    pen.lineWidth = 1 + activity * 1.6;
-    pen.beginPath();
-    const radius = scale * (.045 + spread * .43 + activity * .035);
-    pen.ellipse(x, y, radius * 1.14, radius * .76, -.19, 0, Math.PI * 2);
-    pen.stroke();
-  }
-}
-
-function drawSpectrum(x, y, scale, activity) {
-  halo(x, y, scale * .6, [[0, '#164146'], [.4, '#0b2c36'], [1, '#0b2c3600']]);
-  const span = scale * .88;
-  const barWidth = span / 65;
-  for (let i = -32; i <= 32; i++) {
-    const index = Math.abs(i);
-    const magnitude = input ? input.frequencies[Math.round(1.18 ** index)] / 255 :
-      .18 + .19 * Math.sin(i * .42 + phase) ** 2;
-    const height = 3 + magnitude * (1 - index / 57) * scale * (.27 + activity * .17);
-    const gradient = pen.createLinearGradient(0, y - height, 0, y + height);
-    gradient.addColorStop(0, '#b8ffd9');
-    gradient.addColorStop(.5, '#34d5c9');
-    gradient.addColorStop(1, '#096f9a70');
-    pen.fillStyle = gradient;
-    pen.fillRect(x + i * barWidth - barWidth * .28, y - height, barWidth * .56, height * 2);
-  }
-}
-
-function drawLissajous(x, y, scale, activity, intensity) {
-  halo(x, y, scale * .53, [[0, '#3c2430'], [.58, '#261a26'], [1, '#261a2600']]);
-  const amplitude = scale * (.25 + .11 * activity);
-  const motion = reducedMotion.matches ? 0 : intensity;
-  const waveform = input?.waveform;
-  pen.globalCompositeOperation = 'screen';
-  for (let layer = 0; layer < 14; layer++) {
-    const offset = layer / 13;
-    pen.strokeStyle = 'hsla(' + (20 + offset * 34 + signal.high * 20) + ', 95%, 69%, ' + (.12 + offset * .36) + ')';
-    pen.lineWidth = 1;
-    pen.beginPath();
-    for (let point = 0; point <= 360; point++) {
-      const t = point / 360 * 2 * Math.PI;
-      const sampleIndex = Math.floor((point % 360) * ((waveform?.length ?? 1) / 360));
-      const sample = waveform?.[sampleIndex] ?? 0;
-      const bend = Math.tanh(sample * 3) * motion * .37;
-      const px = x + amplitude * 1.25 * Math.sin(3 * t + phase + offset * .55 + bend);
-      const py = y + amplitude * Math.sin(2 * t + phase * .47 + offset * .45) + amplitude * bend * .6;
-      if (point === 0) pen.moveTo(px, py);
-      else pen.lineTo(px, py);
-    }
-    pen.stroke();
-  }
-  pen.globalCompositeOperation = 'source-over';
-}
-
-function sampleSpectrogram(now) {
-  if (!input || now - lastSpectrogramSample < 50) return;
-  lastSpectrogramSample = now;
-  const binHz = context.sampleRate / input.analyser.fftSize;
-  const data = spectrogramSlice.data;
-  for (let row = 0; row < spectrogram.height; row++) {
-    const top = 10000 * (40 / 10000) ** (row / spectrogram.height);
-    const bottom = 10000 * (40 / 10000) ** ((row + 1) / spectrogram.height);
-    const start = Math.max(1, Math.floor(bottom / binHz));
-    const end = Math.min(input.frequencies.length, Math.ceil(top / binHz));
-    let magnitude = 0;
-    for (let bin = start; bin < end; bin++) magnitude = Math.max(magnitude, input.frequencies[bin]);
-    const [red, green, blue] = spectrogramColors[magnitude];
-    const pixel = row * 4;
-    data[pixel] = red;
-    data[pixel + 1] = green;
-    data[pixel + 2] = blue;
-    data[pixel + 3] = 255;
-  }
-  spectrogramPen.putImageData(spectrogramSlice, spectrogramColumn, 0);
-  spectrogramColumn = (spectrogramColumn + 1) % spectrogram.width;
-}
-
-function drawSpectrogram(x, y, scale, activity, intensity) {
-  const width = scale * .83;
-  const height = scale * .50;
-  const left = x - width / 2;
-  const top = y - height / 2;
-  const remaining = spectrogram.width - spectrogramColumn;
-  const remainingWidth = width * remaining / spectrogram.width;
-  halo(x, y, scale * .65, [[0, '#361b42'], [1, '#361b4200']]);
-  pen.fillStyle = '#120c1d';
-  pen.fillRect(left, top, width, height);
-  pen.globalAlpha = .55 + intensity * .45;
-  pen.drawImage(spectrogram, spectrogramColumn, 0, remaining, spectrogram.height, left, top, remainingWidth, height);
-  if (spectrogramColumn > 0) {
-    pen.drawImage(spectrogram, 0, 0, spectrogramColumn, spectrogram.height, left + remainingWidth, top, width - remainingWidth, height);
-  }
-  pen.globalAlpha = 1;
-  pen.strokeStyle = '#e8cafa40';
-  pen.strokeRect(left, top, width, height);
-  pen.font = '10px monospace';
-  pen.fillStyle = '#e1cde7';
-  for (const [hz, label] of [[10000, '10 kHz'], [1000, '1 kHz'], [100, '100 Hz']]) {
-    const lineY = top + height * Math.log(10000 / hz) / Math.log(10000 / 40);
-    pen.fillText(label, left + 6, lineY + 12);
-    pen.beginPath();
-    pen.moveTo(left, lineY);
-    pen.lineTo(left + width, lineY);
-    pen.stroke();
-  }
-  pen.fillText('TIME →', left, top + height + 18);
-  if (!input) {
-    pen.textAlign = 'center';
-    pen.fillText('Start an audio source to plot frequencies', x, y);
-    pen.textAlign = 'start';
-  }
-}
-
-const particles = Array.from({ length: 340 }, (_, index) => ({
-  angle: index * Math.PI * (3 - Math.sqrt(5)),
-  orbit: Math.sqrt((index + .5) / 340),
-  drift: .2 + (index % 13) / 26,
-  size: .65 + (index % 9) / 8
-}));
-
-function drawParticles(x, y, scale, activity, intensity) {
-  halo(x, y, scale * .58, [[0, '#233957'], [.5, '#171d36'], [1, '#171d3600']]);
-  const motion = reducedMotion.matches ? 0 : intensity;
-  const spread = .27 + motion * signal.bass * .09;
-  const flash = motion * signal.beat;
-  for (const particle of particles) {
-    const angle = particle.angle + phase * particle.drift;
-    const ripple = Math.sin(particle.orbit * 12 - phase * 2 + particle.angle) * .028;
-    const radius = scale * particle.orbit * (spread + ripple + flash * .07);
-    const px = x + Math.cos(angle) * radius * 1.15;
-    const py = y + Math.sin(angle) * radius * .78;
-    const hue = 187 + particle.orbit * 75 + signal.high * 24;
-    pen.fillStyle = 'hsla(' + hue + ', 82%, 72%, ' + (.28 + particle.orbit * .44 + activity * .16) + ')';
-    pen.beginPath();
-    pen.arc(px, py, particle.size + flash * .64, 0, 2 * Math.PI);
-    pen.fill();
-  }
-}
-
-function pickMusicScene(profile, rhythm) {
-  if (rhythm.confidence >= .52 && profile.pulse > .15) {
-    if (rhythm.bpm >= 138) return profile.high > .32 && profile.bass > .31 ? 'psychedelic' : 'rave';
-    if (rhythm.bpm >= 102) return 'club';
-    return 'prism';
+function detectMusicProfile() {
+  if (rhythm.confidence >= .52 && rhythm.bpm >= 138) {
+    return profile.high > .32 && profile.bass > .31 ? 'psychedelic' : 'rave';
   }
   if (profile.pulse > .24 && profile.bass > .30) return 'club';
-  return profile.high > .23 || profile.energy > .44 ? 'tessellation' : 'interference';
+  return 'balanced';
 }
 
-function updateDirector(now, elapsed) {
+function updateProfile(elapsed) {
   if (!input) return;
   const blend = 1 - Math.exp(-elapsed / 1.4);
   profile.energy += (signal.energy - profile.energy) * blend;
   profile.bass += (signal.bass - profile.bass) * blend;
   profile.high += (signal.high - profile.high) * blend;
   profile.pulse += (signal.beat - profile.pulse) * blend;
-  if (scene !== 'auto' || musicProfile.value !== 'auto' || reducedMotion.matches || visualsPaused || profile.energy < .025) {
-    candidateScene = '';
-    return;
-  }
-
-  const target = pickMusicScene(profile, rhythm);
-  if (target !== candidateScene) {
-    candidateScene = target;
-    candidateSince = now;
-  }
-  if (target === automaticScene || now - candidateSince < 1500 || now - autoChanged < 4800) return;
-  previousScene = automaticScene;
-  automaticScene = target;
-  transitionAt = autoChanged = now;
-  showScene();
 }
 
 function ink(hue, light, opacity) {
@@ -925,10 +687,10 @@ function drawInterference(x, y, scale, activity) {
     for (let point = 0; point <= 120; point++) {
       const u = point / 120 * 2 - 1;
       const envelope = (1 - u * u) ** 2;
-      const a = u * (4.1 + profile.bass * 2) + phase + tilt.x * 1.4;
+      const a = u * (4.1 + profile.bass * 2) + phase;
       const b = u * (9 + profile.high * 7) - phase * .7 + layer * 3.4;
       const height = Math.sin(a + layer * 2) * .12 + Math.sin(b) * (.045 + activity * .06);
-      const twist = Math.sin(u * 5 + phase + tilt.y) * layer * .066;
+      const twist = Math.sin(u * 5 + phase) * layer * .066;
       const px = x + u * scale * .47;
       const py = y + scale * (layer * .19 + envelope * (height + twist));
       if (point) pen.lineTo(px, py);
@@ -941,18 +703,18 @@ function drawInterference(x, y, scale, activity) {
 }
 
 function drawPrism(x, y, scale, activity) {
-  const hue = 245 + profile.bass * 94 + tilt.x * 20;
+  const hue = 245 + profile.bass * 94;
   const facets = 12;
   for (let ring = 0; ring < 19; ring++) {
     const depth = (ring + 1) / 19;
-    const spin = phase * (.35 + depth * .13) + depth * 2.1 + tilt.x * .5;
+    const spin = phase * (.35 + depth * .13) + depth * 2.1;
     const radius = scale * (.04 + depth * .35 + activity * .06);
     pen.beginPath();
     for (let facet = 0; facet <= facets; facet++) {
       const angle = spin + facet * Math.PI * 2 / facets;
       const fold = radius * (facet % 2 ? .70 + profile.high * .15 : 1);
       const px = x + Math.cos(angle) * fold * 1.13;
-      const py = y + Math.sin(angle) * fold * (.83 + tilt.y * .12);
+      const py = y + Math.sin(angle) * fold * .83;
       if (facet) pen.lineTo(px, py);
       else pen.moveTo(px, py);
     }
@@ -971,11 +733,11 @@ function drawTessellation(x, y, scale, activity) {
   for (let row = -5; row <= 5; row++) {
     for (let col = -6; col <= 6; col++) {
       const distance = Math.hypot(col, row);
-      const wave = Math.sin(distance * (.8 + profile.high) - phase * 2.4 + tilt.x * col * .24);
+      const wave = Math.sin(distance * (.8 + profile.high) - phase * 2.4);
       const px = x + (col - row * .42) * tile;
       const py = y + row * tile * .59 + wave * tile * (1.1 + activity * 1.9);
       const width = tile * (.46 + wave * .13);
-      const height = width * (.56 + tilt.y * .13);
+      const height = width * .56;
       pen.beginPath();
       pen.moveTo(px, py - height);
       pen.lineTo(px + width, py);
@@ -991,12 +753,18 @@ function drawTessellation(x, y, scale, activity) {
   }
 }
 
-const renderers = {
-  interference: drawInterference, prism: drawPrism, tessellation: drawTessellation,
-  rave: drawPrism, club: drawInterference, psychedelic: drawTessellation,
-  aurora: drawAurora, pulse: drawPulse, spectrum: drawSpectrum,
-  lissajous: drawLissajous, spectrogram: drawSpectrogram, particles: drawParticles
-};
+const fallbackMotifs = [drawInterference, drawPrism, drawTessellation,
+  drawInterference, drawPrism, drawTessellation];
+
+function nextCue(motif) {
+  if (motif === performanceSet.motif) return;
+  performanceSet.previousMotif = performanceSet.motif;
+  performanceSet.motif = motif;
+  performanceSet.index++;
+  performanceSet.age = 0;
+  performanceSet.beats = 0;
+  showScene();
+}
 
 function advancePerformance(elapsed) {
   if (!input || profile.energy < .025 || reducedMotion.matches) return;
@@ -1005,11 +773,11 @@ function advancePerformance(elapsed) {
     performanceSet.lastBeat = rhythm.lastTempoAttack;
     performanceSet.beats++;
   }
-  if (performanceSet.age >= 11 || (performanceSet.age >= 4 && performanceSet.beats >= 8)) {
-    performanceSet.index++;
-    performanceSet.age = 0;
-    performanceSet.beats = 0;
-    showScene();
+  if (performanceSet.age >= (highEnergyMotion ? 8.5 : 11) ||
+      (performanceSet.age >= (highEnergyMotion ? 3.5 : 4) && performanceSet.beats >= 8)) {
+    const order = cueOrders[musicProfile.value] ?? cueOrders[detectMusicProfile()];
+    const next = (performanceSet.index + 1) % order.length;
+    nextCue(order[next] === performanceSet.motif ? order[(next + 1) % order.length] : order[next]);
   }
 }
 
@@ -1017,8 +785,7 @@ function frame(now) {
   const elapsed = lastFrame === undefined ? 1 / 60 : Math.min(.1, (now - lastFrame) / 1000);
   lastFrame = now;
   analyze(now, elapsed);
-  updateDirector(now, elapsed);
-  sampleSpectrogram(now);
+  updateProfile(elapsed);
   if (now - lastReadout > 140) {
     readout();
     lastReadout = now;
@@ -1031,25 +798,21 @@ function frame(now) {
   const height = stage.clientHeight;
   const scale = Math.min(width, height * 1.24);
   const intensity = Number(byId('intensity').value) / 100;
-  const motionBoost = highEnergyMotion ? 1.55 : 1;
+  const motionBoost = highEnergyMotion ? 2.25 : 1;
   const activity = reducedMotion.matches ? 0 : intensity * (signal.energy * .65 + signal.beat * .35);
   const tempoRate = rhythm.bpm ? rhythm.bpm / 120 : 1;
-  if (!reducedMotion.matches) phase += elapsed * (.18 + activity * 1.35 * tempoRate) * motionBoost;
-  const ease = 1 - Math.exp(-elapsed * 5);
-  tilt.x += ((reducedMotion.matches ? 0 : pointer.x) - tilt.x) * ease;
-  tilt.y += ((reducedMotion.matches ? 0 : pointer.y) - tilt.y) * ease;
+  if (!reducedMotion.matches) {
+    const speed = Number(speedControl.value) / 100;
+    phase += elapsed * (.18 + activity * 1.35 * tempoRate) * motionBoost * speed;
+  }
   const x = width * .5;
   const y = height * .50;
-  const active = scene === 'auto' ? (musicProfile.value === 'auto' ? automaticScene : musicProfile.value) : scene;
-  if (active === 'vj') advancePerformance(elapsed);
-  const rendered = visualModes[active] !== undefined && Boolean(visualEngine?.draw(width, height,
-    visualModes[active], phase, tilt, signal, input?.frequencies, intensity, !reducedMotion.matches, highEnergyMotion, elapsed, performanceSet));
+  advancePerformance(elapsed);
+  const rendered = Boolean(visualEngine?.draw(width, height, phase, signal, input?.frequencies,
+    intensity, !reducedMotion.matches, highEnergyMotion, elapsed, performanceSet));
   visualCanvas.hidden = !rendered;
   canvas.hidden = rendered;
   if (rendered) {
-    const progress = Math.min(1, (now - transitionAt) / 450);
-    visualCanvas.style.opacity = previousScene && !reducedMotion.matches ? .48 + progress * .52 : 1;
-    if (progress >= 1) previousScene = undefined;
     requestAnimationFrame(frame);
     return;
   }
@@ -1065,18 +828,13 @@ function frame(now) {
   pen.fillRect(0, 0, width, height);
   if (scale > 0) {
     halo(x, y, Math.max(width, height) * .61, [[0, '#221c36'], [.57, '#141224'], [1, '#100e1a00']]);
-    const fade = reducedMotion.matches ? 1 : Math.min(1, (now - transitionAt) / 900);
-    if (previousScene && fade < 1) {
+    const fade = reducedMotion.matches || !performanceSet.index ? 1 : Math.min(1, performanceSet.age / 1.55);
+    if (fade < 1) {
       pen.globalAlpha = 1 - fade;
-      renderers[previousScene](x, y, scale, activity, intensity);
-      pen.globalAlpha = fade;
-    } else {
-      previousScene = undefined;
+      fallbackMotifs[performanceSet.previousMotif](x, y, scale, activity);
     }
-    const fallback = active === 'vj'
-      ? [drawInterference, drawPrism, drawTessellation, drawLissajous][performanceSet.index % motifs.length]
-      : renderers[active];
-    fallback(x, y, scale, activity, intensity);
+    pen.globalAlpha = fade;
+    fallbackMotifs[performanceSet.motif](x, y, scale, activity);
     pen.globalAlpha = 1;
   }
   requestAnimationFrame(frame);
