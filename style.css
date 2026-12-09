@@ -60,3 +60,5 @@ dd { margin: 3px 0 0; font-size: clamp(12px, 1.5vw, 17px); font-weight: 600; fon
 
 .focus-control { display: flex; gap: 7px; align-items: start; font-size: 12px; }
 .focus-control input { margin: 1px 0 0; accent-color: var(--accent); }
+
+.app-actions { margin-top: 6px; }

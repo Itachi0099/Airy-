@@ -7,8 +7,9 @@
   "main": "desktop/main.cjs",
   "scripts": {
     "desktop": "electron .",
-    "package:mac": "electron-packager . Airy --platform=darwin --arch=arm64,x64 --out=dist --overwrite --app-bundle-id=com.airy.visualstudio --extend-info=desktop/Info.plist",
-    "package:win": "electron-packager . Airy --platform=win32 --arch=x64,arm64 --out=dist --overwrite"
+    "package:mac": "node desktop/build.cjs darwin",
+    "package:win": "node desktop/build.cjs win32",
+    "build:capture": "node desktop/build.cjs"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",

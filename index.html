@@ -40,6 +40,14 @@
           <button id="demo" type="button">Try demo</button>
           <input id="file" type="file" accept="audio/*" hidden>
         </div>
+        <div id="app-audio" hidden>
+          <label for="music-app">Music app</label>
+          <select id="music-app"><option value="">Choose a running app</option></select>
+          <div class="sources app-actions">
+            <button id="refresh-apps" type="button">Refresh apps</button>
+            <button id="capture-app" type="button">Capture selected app</button>
+          </div>
+        </div>
         <p id="message" role="status">Audio analysis runs on this device.</p>
         <label class="focus-control" for="music-focus"><input id="music-focus" type="checkbox" checked> Filter room noise from microphone</label>
         <label for="output-device">Listening on</label>

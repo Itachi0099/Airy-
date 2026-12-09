@@ -67,13 +67,14 @@ function setMessage(message = 'Audio analysis runs on this device.') {
 
 function showSource() {
   const mode = input?.mode;
-  byId('status').textContent = { mic: 'Listening', demo: 'Demo playing', file: 'File playing', tab: 'Tab audio live', desktop: 'Desktop audio live' }[mode] ?? 'Standby';
+  byId('status').textContent = { mic: 'Listening', demo: 'Demo playing', file: 'File playing', tab: 'Tab audio live', desktop: 'Desktop audio live', app: 'App audio live' }[mode] ?? 'Standby';
   document.querySelector('.status').dataset.live = stage.dataset.live = String(Boolean(mode));
-  byId('source-label').textContent = { mic: 'LIVE MICROPHONE', demo: 'DEMO AUDIO', file: 'AUDIO FILE', tab: 'TAB AUDIO', desktop: 'DESKTOP AUDIO' }[mode] ?? 'WAITING FOR AUDIO';
+  byId('source-label').textContent = { mic: 'LIVE MICROPHONE', demo: 'DEMO AUDIO', file: 'AUDIO FILE', tab: 'TAB AUDIO', desktop: 'DESKTOP AUDIO', app: 'SELECTED APP AUDIO' }[mode] ?? 'WAITING FOR AUDIO';
   micButton.textContent = mode === 'mic' ? 'Stop microphone' : 'Enable microphone';
   demoButton.textContent = mode === 'demo' ? 'Stop demo' : 'Try demo';
   tabButton.textContent = mode === playbackMode
     ? (mode === 'desktop' ? 'Stop desktop capture' : 'Stop sharing') : playbackButtonText;
+  byId('capture-app').textContent = mode === 'app' ? 'Stop app capture' : 'Capture selected app';
   byId('upload').textContent = mode === 'file' ? 'Stop audio file' : 'Open audio file';
 }
 
@@ -81,6 +82,7 @@ function releaseInput() {
   const previous = input;
   input = null;
   if (previous) {
+    previous.cleanup?.();
     previous.node.disconnect();
     previous.analyser.disconnect();
     previous.stream?.getTracks().forEach(track => track.stop());
@@ -117,8 +119,16 @@ function connect(mode, node, audio, stream) {
   analyser.fftSize = 2048;
   analyser.smoothingTimeConstant = mode === 'mic' ? .25 : .45;
   node.connect(analyser);
-  if (!stream) analyser.connect(audio.destination);
+  let silentOutput;
+  if (mode === 'app') {
+    silentOutput = audio.createGain();
+    silentOutput.gain.value = 0;
+    analyser.connect(silentOutput).connect(audio.destination);
+  } else if (!stream) {
+    analyser.connect(audio.destination);
+  }
   input = { mode, node, analyser, stream, frequencies: new Uint8Array(analyser.frequencyBinCount), waveform: new Float32Array(analyser.fftSize) };
+  if (silentOutput) input.cleanup = () => silentOutput.disconnect();
   if (mode === 'mic') {
     input.room = { spectrum: new Float32Array(analyser.frequencyBinCount), evidence: 0, open: false };
   }
@@ -335,6 +345,107 @@ tabButton.onclick = async () => {
   }
 };
 
+const appAudio = desktopApp?.appCapture;
+if (appAudio) {
+  const picker = byId('music-app');
+  const captureButton = byId('capture-app');
+  const refreshButton = byId('refresh-apps');
+  byId('app-audio').hidden = false;
+  captureButton.disabled = true;
+
+  const refresh = async () => {
+    refreshButton.disabled = true;
+    try {
+      const selected = picker.value;
+      const apps = await appAudio.list();
+      picker.replaceChildren(new Option(apps.length ? 'Choose a running app' : 'No running apps found', ''),
+        ...apps.map(({ pid, name }) => new Option(name + ' (' + pid + ')', String(pid))));
+      picker.value = apps.some(app => String(app.pid) === selected) ? selected : '';
+    } catch {
+      setMessage('Could not list apps. Open your music app and try refreshing.');
+    } finally {
+      captureButton.disabled = !picker.value && input?.mode !== 'app';
+      refreshButton.disabled = false;
+    }
+  };
+  picker.onchange = () => { captureButton.disabled = !picker.value && input?.mode !== 'app'; };
+  refreshButton.onclick = refresh;
+
+  captureButton.onclick = async () => {
+    if (input?.mode === 'app') {
+      ++sourceVersion;
+      releaseInput();
+      setMessage();
+      captureButton.disabled = !picker.value;
+      return;
+    }
+    const pid = Number(picker.value);
+    if (!pid) return;
+    const name = picker.selectedOptions[0].textContent.replace(/ \(\d+\)$/, '');
+    const version = ++sourceVersion;
+    releaseInput();
+    captureButton.disabled = picker.disabled = refreshButton.disabled = true;
+    setMessage('Connecting to ' + name + '…');
+
+    let unsubscribeData;
+    let unsubscribeEnd;
+    let active;
+    const stop = () => {
+      unsubscribeData?.();
+      unsubscribeEnd?.();
+      appAudio.stop(version).catch(() => {});
+    };
+    try {
+      const audio = await audioContext();
+      if (version !== sourceVersion) return;
+      let rate = 0;
+      let nextTime = 0;
+      let ended = false;
+      unsubscribeData = appAudio.onData((token, bytes) => {
+        if (token !== version || !active || input !== active || !rate || bytes.byteLength % 4) return;
+        const samples = new Float32Array(bytes);
+        if (!samples.length || nextTime - audio.currentTime > .2) return;
+        const buffer = audio.createBuffer(1, samples.length, rate);
+        buffer.copyToChannel(samples, 0);
+        const source = audio.createBufferSource();
+        source.buffer = buffer;
+        source.connect(active.node);
+        if (nextTime < audio.currentTime) nextTime = audio.currentTime + .025;
+        source.start(nextTime);
+        nextTime += buffer.duration;
+      });
+      unsubscribeEnd = appAudio.onEnd(token => {
+        if (token !== version) return;
+        ended = true;
+        if (!active || input !== active) return;
+        releaseInput();
+        setMessage('App capture ended. Refresh the list to reconnect.');
+        captureButton.disabled = !picker.value;
+      });
+      rate = await appAudio.start(pid, version);
+      if (!rate || ended) throw new Error('Unable to start capture');
+      if (version !== sourceVersion) return;
+
+      active = connect('app', audio.createGain(), audio);
+      const disconnect = active.cleanup;
+      active.cleanup = () => {
+        disconnect();
+        stop();
+      };
+      setMessage('Listening only to ' + name + '. Your output stays connected.');
+    } catch {
+      if (version === sourceVersion) {
+        setMessage('App capture could not start. Check that the app is running and that Airy has system audio capture permission.');
+      }
+    } finally {
+      if (!active || active !== input) stop();
+      picker.disabled = refreshButton.disabled = false;
+      captureButton.disabled = !picker.value && input?.mode !== 'app';
+    }
+  };
+  refresh();
+}
+
 function outputType(label = '') {
   if (/earbuds?|earphones?|airpods|buds\b/i.test(label)) return 'earphones';
   if (/headphones?|headsets?/i.test(label)) return 'headphones';
@@ -350,17 +461,21 @@ function describeOutput() {
   const device = { speakers: 'Speakers', headphones: 'Headphones', earphones: 'Earphones or earbuds' }[output];
   const headphones = output === 'headphones' || output === 'earphones';
   const canShare = !tabButton.hidden && Boolean(media?.getDisplayMedia);
-  const tip = headphones
-    ? (canShare ? (playbackMode === 'desktop' ? 'Choose Capture desktop audio to use the sound from your apps.' : 'Choose Share tab audio and select the playing tab, or open a local file.')
-      : 'Playback capture is unavailable here. Open a local audio file.')
-    : 'Use the microphone for sound in the room.';
+  let tip = 'Use the microphone for sound in the room.';
+  if (headphones) {
+    if (appAudio) tip = 'Choose a music app above to capture only its playback.';
+    else if (!canShare) tip = 'Playback capture is unavailable here. Open a local audio file.';
+    else if (playbackMode === 'desktop') tip = 'Choose Capture desktop audio to use the sound from your apps.';
+    else tip = 'Choose Share tab audio and select the playing tab, or open a local file.';
+  }
   byId('device-note').textContent = device
     ? device + (automatic ? ' reported by the browser. ' : ' selected. ') + tip
     : (playbackMode === 'desktop' ? 'Desktop capture works with speakers or headphones.'
       : 'The browser did not report what you’re listening on. Select your device above.');
   micButton.classList.toggle('primary', !headphones);
-  tabButton.classList.toggle('primary', headphones && canShare);
-  byId('upload').classList.toggle('primary', headphones && !canShare);
+  tabButton.classList.toggle('primary', headphones && canShare && !appAudio);
+  byId('upload').classList.toggle('primary', headphones && !canShare && !appAudio);
+  byId('capture-app').classList.toggle('primary', headphones && Boolean(appAudio));
 
 }
 
@@ -484,18 +599,27 @@ function trackRhythm(now, elapsed, rms, bands) {
 
   if (rms < .009 || flux <= threshold || now - rhythm.lastAttack < 115) return;
 
+  // An established microphone tempo can ride through off-beat room sounds.
+  let tempoInterval = interval;
+  if (input?.room && musicFocus.checked && rhythm.bpm && rhythm.confidence >= .72) {
+    const period = 60000 / rhythm.bpm;
+    const beats = Math.round(interval / period);
+    if (beats < 1 || Math.abs(interval - beats * period) > period * .16) return;
+    tempoInterval = interval / beats;
+  }
+
   rhythm.lastAttack = now;
   signal.beat = Math.min(1, .32 + flux * 5);
   // Short subdivisions can animate the scene without setting its tempo.
   if (interval < 285 || flux < Math.max(.029, threshold)) return;
   rhythm.lastTempoAttack = now;
-  if (interval > 1250) {
+  if (tempoInterval > 1250) {
     rhythm.intervals.length = 0;
     rhythm.bpm = rhythm.confidence = 0;
     return;
   }
 
-  rhythm.intervals.push(interval);
+  rhythm.intervals.push(tempoInterval);
   if (rhythm.intervals.length > 8) rhythm.intervals.shift();
   const ordered = [...rhythm.intervals].sort((a, b) => a - b);
   const median = ordered[Math.floor(ordered.length / 2)];
