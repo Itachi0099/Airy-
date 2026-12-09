@@ -30,22 +30,25 @@ const speedControl = byId('visual-speed');
 let highEnergyMotion = false;
 let visualsPaused = false;
 let profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
-const motifs = ['Ink', 'Prism Field', 'Signal', 'Lattice', 'Laser Array', 'Warehouse'];
+const motifs = ['Ink', 'Prism Field', 'Signal', 'Lattice', 'Laser Array', 'Warehouse',
+  'Moiré Grid', 'Concrete Corridor', 'Scanlines', 'Julia Bloom', 'Radial Loom', 'Rave Tunnel'];
 const cueOrders = {
   balanced: [0, 1, 4, 2, 5, 3],
-  rave: [4, 2, 5, 1, 4, 3],
+  techno: [6, 7, 8],
+  rave: [4, 11, 5, 1, 3],
   club: [5, 0, 4, 3, 2, 1],
-  psychedelic: [1, 3, 4, 0, 2, 5]
+  psychedelic: [9, 10, 0, 1, 3]
 };
 function newPerformance() {
-  const first = (cueOrders[musicProfile.value] ?? cueOrders.balanced)[0];
-  return { index: 0, motif: first, previousMotif: first, age: 0, beats: 0, lastBeat: -Infinity };
+  const family = musicProfile.value === 'auto' ? 'balanced' : musicProfile.value;
+  const first = cueOrders[family][0];
+  return { index: 0, family, motif: first, previousMotif: first, age: 0, beats: 0, lastBeat: -Infinity };
 }
 let performanceSet = newPerformance();
 let lastReadout = 0;
 let phase = 0;
 let lastFrame;
-const signal = { energy: 0, bass: 0, high: 0, beat: 0 };
+const signal = { energy: 0, bass: 0, high: 0, beat: 0, kick: 0, hat: 0 };
 const onsetBands = [[40, 175], [175, 900], [900, 2800], [2800, 9000]];
 const newRhythm = () => ({
   previousBands: null, flux: 0, lastAttack: -Infinity, lastTempoAttack: -Infinity,
@@ -83,7 +86,7 @@ function releaseInput() {
       previous.node.stop();
     }
   }
-  Object.assign(signal, { energy: 0, bass: 0, high: 0, beat: 0 });
+  Object.assign(signal, { energy: 0, bass: 0, high: 0, beat: 0, kick: 0, hat: 0 });
   rhythm = newRhythm();
   profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
   performanceSet = newPerformance();
@@ -249,7 +252,10 @@ function showScene() {
 musicProfile.onchange = () => {
   if (visualsPaused || reducedMotion.matches) return;
   if (!input) performanceSet = newPerformance();
-  else nextCue((cueOrders[musicProfile.value] ?? cueOrders[detectMusicProfile()])[0]);
+  else {
+    const family = musicProfile.value === 'auto' ? detectMusicProfile() : musicProfile.value;
+    nextCue(cueOrders[family][0], family);
+  }
   showScene();
 };
 
@@ -580,6 +586,8 @@ function analyze(now, elapsed) {
   signal.bass += (bass - signal.bass) * smooth;
   signal.high += (high - signal.high) * smooth;
   signal.beat *= Math.exp(-elapsed * 6);
+  signal.kick *= Math.exp(-elapsed * 15);
+  signal.hat *= Math.exp(-elapsed * 25);
   const bands = accepted ? onsetBands.map(([low, high]) => band(frequencies, low, high)) : null;
   trackRhythm(now, elapsed, rms, bands);
 }
@@ -592,7 +600,16 @@ function trackRhythm(now, elapsed, rms, bands) {
   }
   if (!bands) return;
   const previous = rhythm.previousBands ?? bands;
-  const flux = Math.max(0, ...bands.map((level, index) => level - previous[index]));
+  const changes = bands.map((level, index) => Math.max(0, level - previous[index]));
+  const flux = Math.max(...changes);
+  if (rms >= .009) {
+    if (changes[0] > .032 && changes[0] > changes[3] * .85) {
+      signal.kick = Math.max(signal.kick, Math.min(1, changes[0] * 4.8));
+    }
+    if (changes[3] > .025 && changes[3] > changes[0] * 1.3) {
+      signal.hat = Math.max(signal.hat, Math.min(1, changes[3] * 5.6));
+    }
+  }
   rhythm.previousBands = bands;
   const threshold = Math.max(.018, rhythm.flux * 2.8);
   rhythm.flux += (flux - rhythm.flux) * (1 - Math.exp(-elapsed * 5));
@@ -659,8 +676,9 @@ function halo(x, y, radius, stops) {
 }
 
 function detectMusicProfile() {
-  if (rhythm.confidence >= .52 && rhythm.bpm >= 138) {
-    return profile.high > .32 && profile.bass > .31 ? 'psychedelic' : 'rave';
+  if (rhythm.confidence >= .52 && rhythm.bpm >= 135) {
+    if (profile.high > .32 && profile.bass > .31 && rhythm.bpm >= 140) return 'psychedelic';
+    return rhythm.bpm >= 146 ? 'rave' : 'techno';
   }
   if (profile.pulse > .24 && profile.bass > .30) return 'club';
   return 'balanced';
@@ -754,15 +772,18 @@ function drawTessellation(x, y, scale, activity) {
 }
 
 const fallbackMotifs = [drawInterference, drawPrism, drawTessellation,
-  drawInterference, drawPrism, drawTessellation];
+  drawInterference, drawPrism, drawTessellation, drawInterference, drawPrism, drawTessellation,
+  drawPrism, drawInterference, drawPrism];
 
-function nextCue(motif) {
-  if (motif === performanceSet.motif) return;
+function nextCue(motif, family) {
+  if (motif === performanceSet.motif && family === performanceSet.family) return;
+  performanceSet.family = family;
   performanceSet.previousMotif = performanceSet.motif;
   performanceSet.motif = motif;
   performanceSet.index++;
   performanceSet.age = 0;
   performanceSet.beats = 0;
+  performanceSet.lastBeat = rhythm.lastTempoAttack;
   showScene();
 }
 
@@ -773,11 +794,17 @@ function advancePerformance(elapsed) {
     performanceSet.lastBeat = rhythm.lastTempoAttack;
     performanceSet.beats++;
   }
-  if (performanceSet.age >= (highEnergyMotion ? 8.5 : 11) ||
-      (performanceSet.age >= (highEnergyMotion ? 3.5 : 4) && performanceSet.beats >= 8)) {
-    const order = cueOrders[musicProfile.value] ?? cueOrders[detectMusicProfile()];
-    const next = (performanceSet.index + 1) % order.length;
-    nextCue(order[next] === performanceSet.motif ? order[(next + 1) % order.length] : order[next]);
+  const current = performanceSet.family;
+  const tempo = rhythm.confidence >= .52 && rhythm.bpm ? rhythm.bpm : 120;
+  const bars = current === 'techno' ? (performanceSet.index % 2 ? 32 : 16)
+    : current === 'psychedelic' ? 16 : (current === 'rave' ? 4 : 8);
+  const beats = bars * 4;
+  // Prefer measured beats; elapsed musical time covers quiet sections or missed onsets.
+  if (performanceSet.beats >= beats || performanceSet.age >= beats * 60 / tempo) {
+    const family = musicProfile.value === 'auto' ? detectMusicProfile() : musicProfile.value;
+    const order = cueOrders[family];
+    const currentIndex = order.indexOf(performanceSet.motif);
+    nextCue(order[(currentIndex + 1) % order.length], family);
   }
 }
 
@@ -798,18 +825,20 @@ function frame(now) {
   const height = stage.clientHeight;
   const scale = Math.min(width, height * 1.24);
   const intensity = Number(byId('intensity').value) / 100;
-  const motionBoost = highEnergyMotion ? 2.25 : 1;
+  const restrained = performanceSet.family === 'techno' || performanceSet.family === 'psychedelic';
+  const motionBoost = highEnergyMotion && !restrained ? 2.25 : 1;
   const activity = reducedMotion.matches ? 0 : intensity * (signal.energy * .65 + signal.beat * .35);
   const tempoRate = rhythm.bpm ? rhythm.bpm / 120 : 1;
   if (!reducedMotion.matches) {
     const speed = Number(speedControl.value) / 100;
-    phase += elapsed * (.18 + activity * 1.35 * tempoRate) * motionBoost * speed;
+    const drift = restrained ? .13 + profile.energy * .46 : .18 + activity * 1.35 * tempoRate;
+    phase += elapsed * drift * motionBoost * speed;
   }
   const x = width * .5;
   const y = height * .50;
   advancePerformance(elapsed);
-  const rendered = Boolean(visualEngine?.draw(width, height, phase, signal, input?.frequencies,
-    intensity, !reducedMotion.matches, highEnergyMotion, elapsed, performanceSet));
+  const rendered = Boolean(visualEngine?.draw(width, height, phase, signal, profile, input?.frequencies,
+    intensity, !reducedMotion.matches, highEnergyMotion && !restrained, elapsed, performanceSet));
   visualCanvas.hidden = !rendered;
   canvas.hidden = rendered;
   if (rendered) {
