@@ -3,45 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0d0e12">
-<title>Airy — Music visualizer</title>
+<meta name="theme-color" content="#0a0b10">
+<title>Airy — Visual Studio</title>
 <link rel="stylesheet" href="style.css">
+<script src="visuals.js" defer></script>
 <script src="airy.js" defer></script>
 </head>
 <body>
 <div class="shell">
-<header><a class="brand" href="./"><span class="logo" aria-hidden="true">✳</span> airy<span class="brand-dot">.</span></a><span class="header-note">MUSIC VISUALIZER</span></header>
+<header class="header">
+  <a class="brand" href="./index.html"><span aria-hidden="true">✳</span> airy</a>
+  <div class="status" role="status"><i></i><span id="status">Standby</span></div>
+</header>
 <main>
-<div class="intro"><div><h1>Music in motion.</h1><p>Turn the sound around you into light.</p></div><div class="status" role="status"><i></i><span id="status">Standby</span></div></div>
-<div class="workspace">
-<section class="stage" aria-label="Music visualization">
-<canvas id="visual" aria-hidden="true"></canvas>
-<div class="stage-top"><span><b></b> <span id="scene-name">AURORA</span></span><button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button></div>
-<div class="stage-bottom"><span id="source-label">WAITING FOR AUDIO</span><div class="meter" aria-hidden="true"></div></div>
-</section>
-<aside aria-label="Visualizer controls">
-<div class="panel">
-<h2>Audio source</h2>
-<button class="primary" id="mic" type="button">Enable microphone</button>
-<div class="source-options"><button id="demo" type="button">Try demo</button><button id="upload" type="button">Open audio file</button><input id="file" type="file" accept="audio/*" hidden></div>
-<p id="message" role="status">Audio analysis runs on this device.</p>
-</div>
-<div class="panel">
-<h2>Visual style</h2>
-<div class="styles" role="group" aria-label="Visual style">
-<button type="button" data-style="aurora" aria-pressed="true"><i></i>Aurora</button>
-<button type="button" data-style="pulse" aria-pressed="false"><i></i>Pulse</button>
-<button type="button" data-style="spectrum" aria-pressed="false"><i></i>Spectrum</button>
-</div>
-<label for="intensity">Intensity <output id="intensity-value">65%</output></label><input id="intensity" type="range" min="0" max="100" value="65">
-</div>
-<div class="panel analysis">
-<h2>Audio analysis</h2>
-<dl><div><dt>Tempo</dt><dd id="tempo">—</dd></div><div><dt>Energy</dt><dd id="energy">—</dd></div><div><dt>Vibe</dt><dd id="vibe">—</dd></div></dl>
-</div>
-</aside>
-</div>
+  <div class="intro"><h1>Visual Studio<span>.</span></h1><p>Make the music you’re hearing visible.</p></div>
+  <div class="workspace">
+    <section class="performance" aria-label="Performance">
+      <div class="stage" aria-label="Music visualization">
+        <canvas id="visual" aria-hidden="true"></canvas>
+        <canvas id="visual-engine" aria-hidden="true" hidden></canvas>
+        <div class="stage-top">
+          <div class="scene-label"><b></b><span id="scene-name">VJ SET</span></div>
+          <div class="stage-actions"><button id="pause-visuals" class="icon-button" type="button" aria-label="Pause visuals" title="Pause visuals">Ⅱ</button><button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button></div>
+        </div>
+        <div class="stage-bottom"><span id="source-label">WAITING FOR AUDIO</span><div class="meter" aria-hidden="true"></div></div>
+      </div>
+      <div class="analysis" aria-label="Audio analysis">
+        <dl><div><dt>Tempo</dt><dd id="tempo">—</dd></div><div><dt>Confidence</dt><dd id="tempo-confidence">—</dd></div><div><dt>Energy</dt><dd id="energy">—</dd></div><div><dt>Character</dt><dd id="vibe">—</dd></div></dl>
+      </div>
+    </section>
+    <aside aria-label="Studio controls">
+      <section class="panel">
+        <h2>Audio source</h2>
+        <div class="sources">
+          <button class="primary" id="mic" type="button">Enable microphone</button>
+          <button id="tab-audio" type="button">Share tab audio</button>
+          <button id="upload" type="button">Open audio file</button>
+          <button id="demo" type="button">Try demo</button>
+          <input id="file" type="file" accept="audio/*" hidden>
+        </div>
+        <div id="app-audio" hidden>
+          <label for="music-app">Music app</label>
+          <select id="music-app"><option value="">Choose a running app</option></select>
+          <div class="sources app-actions">
+            <button id="refresh-apps" type="button">Refresh apps</button>
+            <button id="capture-app" type="button">Capture selected app</button>
+          </div>
+        </div>
+        <p id="message" role="status">Audio analysis runs on this device.</p>
+        <label class="focus-control" for="music-focus"><input id="music-focus" type="checkbox" checked> Filter room noise from microphone</label>
+        <label for="output-device">Listening on</label>
+        <select id="output-device">
+          <option value="auto">Auto detect</option>
+          <option value="speakers">Speakers</option>
+          <option value="headphones">Headphones</option>
+          <option value="earphones">Earphones / earbuds</option>
+        </select>
+        <p id="device-note">Checking browser output…</p>
+      </section>
+      <section class="panel">
+        <h2>VJ Set</h2>
+        <p id="director-note">Start audio to begin the set. The visuals change with the music.</p>
+        <label class="range-label" for="intensity">Intensity <output id="intensity-value">65%</output></label>
+        <input id="intensity" type="range" min="0" max="100" value="65">
+        <label class="range-label" for="visual-speed">Visual speed <output id="speed-value" for="visual-speed">1×</output></label>
+        <input id="visual-speed" type="range" min="25" max="200" step="5" value="100" aria-valuetext="1 times">
+        <label for="music-profile">Music profile</label>
+        <select id="music-profile">
+          <option value="auto">Detect from audio</option>
+          <option value="techno">Techno</option>
+          <option value="rave">Rave / Hard dance</option>
+          <option value="club">House / Garage</option>
+          <option value="psychedelic">Psytrance / Psychedelic</option>
+        </select>
+        <p id="photosensitivity">Photosensitivity warning. Bright moving patterns may affect people with photosensitive epilepsy.</p>
+        <button id="live-motion" type="button" aria-pressed="false" aria-describedby="photosensitivity">Enable high-energy motion</button>
+      </section>
+    </aside>
+  </div>
 </main>
 </div>
+<dialog id="motion-warning" aria-labelledby="motion-title" aria-describedby="motion-description">
+  <h2 id="motion-title">Photosensitivity warning</h2>
+  <p id="motion-description">High-energy motion adds faster movement and stronger accents to rave and club visuals. Bright moving patterns may affect people with photosensitive epilepsy. Use Pause visuals on the stage to stop movement at any time.</p>
+  <form method="dialog" class="dialog-actions">
+    <button value="cancel" autofocus>Keep gentle motion</button>
+    <button value="enable" class="primary">Enable high-energy motion</button>
+  </form>
+</dialog>
 </body>
 </html>
