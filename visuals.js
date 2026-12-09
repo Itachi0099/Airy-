@@ -17,6 +17,7 @@ function createVisualEngine(canvas) {
     uniform float time;
     uniform float scene;
     uniform float liveMotion;
+    uniform vec2 performanceCue;
     uniform sampler2D spectrum;
     const float PI = 3.14159265;
 
@@ -147,8 +148,75 @@ function createVisualEngine(canvas) {
         * (.62 + .35 * exp(-radius * radius * .56));
     }
 
+    vec3 printPalette(float index, float level) {
+      vec3 ink = vec3(.027,.018,.065);
+      vec3 coral = vec3(.87,.28,.23);
+      vec3 lilac = vec3(.46,.43,.84);
+      vec3 acid = vec3(.69,.86,.36);
+      vec3 gold = vec3(.95,.69,.33);
+      float variation = fract(index * .381966 + .13);
+      vec3 dark = mix(ink, vec3(.04,.097,.13), variation);
+      vec3 middle = mix(coral, lilac, variation);
+      vec3 light = mix(acid, gold, variation);
+      return mix(mix(dark, middle, smoothstep(.1,.67,level)), light, smoothstep(.55,1.0,level));
+    }
+
+    vec3 cueImage(vec2 p, float index) {
+      float motif = mod(index, 4.0);
+      float spin = index * 2.39996;
+      float bass = levels.x;
+      float mid = levels.y;
+      float treble = levels.z;
+      float accent = levels.w * (.3 + .36 * liveMotion);
+      vec2 q = rotate(.38 * sin(spin) + .11 * sin(spin - time * .17)) * (p + pointer * vec2(.18,-.15));
+      float radius = length(q);
+      float angle = atan(q.y, q.x + .00001);
+      float spectrumBand = texture2D(spectrum, vec2(fract(angle / (2.0 * PI) + spin), .5)).r;
+      float pattern;
+      float detail;
+      if (motif < .5) {
+        vec2 bend = q;
+        bend.x += .32 * sin(q.y * 3.0 + time * .77);
+        bend.y += (.25 + .19 * bass) * cos(q.x * 2.4 - time * .63);
+        float field = sin(bend.x * 3.7 + bend.y * 3.3 + spin * .25) + .7 * cos(bend.y * 5.1 - bend.x * 3.9 + spin * .37)
+          + .33 * sin(length(bend) * 8.0 + time);
+        pattern = .5 + .5 * sin(field * (4.8 + mid * 3.6) + time * .73);
+        detail = beam(sin(field * (8.5 + treble * 3.0)), .22);
+      } else if (motif < 1.5) {
+        float fold = abs(sin(angle * 5.0 - time * .33 + spin));
+        float layer = radius * (8.3 + bass * 2.4) + fold * (2.0 + mid * 2.7);
+        pattern = .5 + .5 * cos(layer * 1.45 - time + sin(radius * 5.0 - time));
+        detail = beam(sin(layer * 2.1 - time * .57 + .38 * sin(angle * 10.0)), .24);
+      } else if (motif < 2.5) {
+        vec2 strips = rotate(.32 + sin(time * .6) * .19) * q;
+        float banding = sin(strips.y * (15.0 + treble * 5.0) + sin(strips.x * 5.0 + time) * 2.2);
+        float signal = cos(strips.x * (7.0 + mid * 4.0) - strips.y * 3.0 - time * .9);
+        pattern = smoothstep(-.64,.64, banding * .6 + signal * .7);
+        detail = beam(sin(strips.x * 17.0 + strips.y * 3.5 + signal * (1.25 + bass)), .18);
+      } else {
+        vec2 lattice = rotate(.6 + sin(time * .4) * .2) * q;
+        lattice += vec2(sin(q.y * 4.2 + time), cos(q.x * 4.2 - time * .84)) * (.12 + mid * .34);
+        vec2 cells = sin(lattice * (6.0 + treble * 3.9));
+        float crossings = cells.x * cells.y;
+        pattern = .5 + .5 * sin(crossings * (3.7 + bass * 4.6) + radius * 2.7 - time * .52);
+        detail = beam(abs(cells.x) - abs(cells.y), .11 + spectrumBand * .08);
+      }
+      float ink = clamp(.13 + pattern * .63 + detail * (.15 + accent * .13) + spectrumBand * .10, .0, .97);
+      vec3 color = printPalette(index, ink);
+      float paper = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233))) * 43758.5453);
+      return max(vec3(.0), color * (.69 + .27 * exp(-radius * radius * .23)) + (paper - .5) * .022);
+    }
+
     void main() {
       vec2 uv = (2.0 * gl_FragCoord.xy - resolution) / min(resolution.x, resolution.y);
+      if (scene >= 5.5) {
+        float index = performanceCue.x;
+        float fade = smoothstep(0.0, 1.55, performanceCue.y);
+        vec3 color = cueImage(uv, index);
+        if (index > .5 && fade < .999) color = mix(cueImage(uv, index - 1.0), color, fade);
+        gl_FragColor = vec4(color, 1.0);
+        return;
+      }
       if (scene >= 2.5) {
         gl_FragColor = vec4(pow(liveSet(uv), vec3(.84)), 1.0);
         return;
@@ -229,7 +297,7 @@ function createVisualEngine(canvas) {
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(position);
 
-    uniforms = Object.fromEntries(['resolution', 'pointer', 'levels', 'time', 'scene', 'spectrum', 'liveMotion']
+    uniforms = Object.fromEntries(['resolution', 'pointer', 'levels', 'time', 'scene', 'spectrum', 'liveMotion', 'performanceCue']
       .map(name => [name, gl.getUniformLocation(program, name)]));
     audioBands = new Uint8Array(64);
     texture = gl.createTexture();
@@ -260,7 +328,7 @@ function createVisualEngine(canvas) {
   let averageFrameTime = 1 / 60;
   let frames = 0;
   return {
-    draw(width, height, scene, time, pointer, levels, frequencies, intensity, motion, highEnergy = false, elapsed = 1 / 60) {
+    draw(width, height, scene, time, pointer, levels, frequencies, intensity, motion, highEnergy = false, elapsed = 1 / 60, cue = null) {
       if (!program || gl.isContextLost() || !width || !height) return false;
       averageFrameTime += (elapsed - averageFrameTime) * .12;
       if (++frames % 15 === 0) {
@@ -289,6 +357,7 @@ function createVisualEngine(canvas) {
       gl.uniform1f(uniforms.time, time);
       gl.uniform1f(uniforms.scene, scene);
       gl.uniform1f(uniforms.liveMotion, highEnergy && motion ? 1 : 0);
+      gl.uniform2f(uniforms.performanceCue, cue?.index ?? 0, cue?.age ?? 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return true;
     }

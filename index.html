@@ -23,7 +23,7 @@
         <canvas id="visual" aria-hidden="true"></canvas>
         <canvas id="visual-engine" aria-hidden="true" hidden></canvas>
         <div class="stage-top">
-          <div class="scene-label"><b></b><span id="scene-name">CHROME</span></div>
+          <div class="scene-label"><b></b><span id="scene-name">VJ SET</span></div>
           <div class="stage-actions"><button id="pause-visuals" class="icon-button" type="button" aria-label="Pause visuals" title="Pause visuals">Ⅱ</button><button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button></div>
         </div>
         <div class="stage-bottom"><span id="source-label">WAITING FOR AUDIO</span><div class="meter" aria-hidden="true"></div></div>
@@ -64,7 +64,8 @@
       <section class="panel">
         <h2>Visual director</h2>
         <div class="styles" role="group" aria-label="Visual style">
-          <button type="button" data-style="auto" aria-pressed="true">✧ Auto</button>
+          <button type="button" data-style="vj" aria-pressed="true">VJ Set</button>
+          <button type="button" data-style="auto" aria-pressed="false">✧ Auto</button>
           <button type="button" data-style="interference" aria-pressed="false">Chrome</button>
           <button type="button" data-style="prism" aria-pressed="false">Vault</button>
           <button type="button" data-style="tessellation" aria-pressed="false">Relief</button>
@@ -72,7 +73,7 @@
           <button type="button" data-style="club" aria-pressed="false">Club</button>
           <button type="button" data-style="psychedelic" aria-pressed="false">Psychedelic</button>
         </div>
-        <p id="director-note">Auto chooses a scene from the sound it hears.</p>
+        <p id="director-note">Start audio to begin the set. The visuals change with the music.</p>
         <label class="range-label" for="intensity">Intensity <output id="intensity-value">65%</output></label>
         <input id="intensity" type="range" min="0" max="100" value="65">
         <label for="music-profile">Music profile</label>

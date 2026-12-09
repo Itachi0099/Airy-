@@ -6,7 +6,7 @@ const stage = canvas.parentElement;
 const pen = canvas.getContext('2d');
 const visualCanvas = byId('visual-engine');
 const visualEngine = createVisualEngine(visualCanvas);
-const visualModes = { interference: 0, prism: 1, tessellation: 2, rave: 3, club: 4, psychedelic: 5 };
+const visualModes = { interference: 0, prism: 1, tessellation: 2, rave: 3, club: 4, psychedelic: 5, vj: 6 };
 const micButton = byId('mic');
 const demoButton = byId('demo');
 const tabButton = byId('tab-audio');
@@ -27,7 +27,7 @@ let context;
 let input;
 let pendingMic = false;
 let sourceVersion = 0;
-let scene = 'auto';
+let scene = 'vj';
 const musicProfile = byId('music-profile');
 let highEnergyMotion = false;
 let visualsPaused = false;
@@ -40,7 +40,10 @@ let transitionAt = 0;
 let profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
 let pointer = { x: 0, y: 0 };
 let tilt = { x: 0, y: 0 };
-const sceneNames = { auto: 'Auto', interference: 'Chrome', prism: 'Vault', tessellation: 'Relief', rave: 'Rave', club: 'Club', psychedelic: 'Psychedelic' };
+const motifs = ['Ink', 'Prism Field', 'Signal', 'Lattice'];
+const newPerformance = () => ({ index: 0, age: 0, beats: 0, lastBeat: -Infinity });
+let performanceSet = newPerformance();
+const sceneNames = { vj: 'VJ Set', auto: 'Auto', interference: 'Chrome', prism: 'Vault', tessellation: 'Relief', rave: 'Rave', club: 'Club', psychedelic: 'Psychedelic' };
 let lastReadout = 0;
 let phase = 0;
 let lastFrame;
@@ -100,6 +103,7 @@ function releaseInput() {
   Object.assign(signal, { energy: 0, bass: 0, high: 0, beat: 0 });
   rhythm = newRhythm();
   profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
+  performanceSet = newPerformance();
   automaticScene = 'interference';
   candidateScene = '';
   autoChanged = -Infinity;
@@ -255,7 +259,15 @@ byId('file').onchange = event => {
 byId('intensity').oninput = event => { byId('intensity-value').value = event.target.value + '%'; };
 function showScene() {
   const active = scene === 'auto' ? (musicProfile.value === 'auto' ? automaticScene : musicProfile.value) : scene;
-  byId('scene-name').textContent = (sceneNames[active] ?? active).toUpperCase();
+  byId('scene-name').textContent = active === 'vj' && input
+    ? 'VJ SET · ' + motifs[performanceSet.index % motifs.length].toUpperCase()
+    : (sceneNames[active] ?? active).toUpperCase();
+  if (active === 'vj') {
+    byId('director-note').textContent = input
+      ? 'The set moves between full-screen compositions as the music plays.'
+      : 'Start audio to begin the set. The visuals change with the music.';
+    return;
+  }
   byId('director-note').textContent = scene === 'auto'
     ? (musicProfile.value !== 'auto' ? 'Following your music profile.' : input ? 'Auto estimates a style from rhythm and texture.' : 'Play audio to shape the visuals in real time.')
     : (sceneNames[scene] ? 'Move across the stage or use arrow keys to bend the geometry.' : '');
@@ -986,6 +998,21 @@ const renderers = {
   lissajous: drawLissajous, spectrogram: drawSpectrogram, particles: drawParticles
 };
 
+function advancePerformance(elapsed) {
+  if (!input || profile.energy < .025 || reducedMotion.matches) return;
+  performanceSet.age += elapsed;
+  if (rhythm.confidence >= .52 && rhythm.lastTempoAttack > performanceSet.lastBeat) {
+    performanceSet.lastBeat = rhythm.lastTempoAttack;
+    performanceSet.beats++;
+  }
+  if (performanceSet.age >= 11 || (performanceSet.age >= 4 && performanceSet.beats >= 8)) {
+    performanceSet.index++;
+    performanceSet.age = 0;
+    performanceSet.beats = 0;
+    showScene();
+  }
+}
+
 function frame(now) {
   const elapsed = lastFrame === undefined ? 1 / 60 : Math.min(.1, (now - lastFrame) / 1000);
   lastFrame = now;
@@ -1014,8 +1041,9 @@ function frame(now) {
   const x = width * .5;
   const y = height * .50;
   const active = scene === 'auto' ? (musicProfile.value === 'auto' ? automaticScene : musicProfile.value) : scene;
+  if (active === 'vj') advancePerformance(elapsed);
   const rendered = visualModes[active] !== undefined && Boolean(visualEngine?.draw(width, height,
-    visualModes[active], phase, tilt, signal, input?.frequencies, intensity, !reducedMotion.matches, highEnergyMotion, elapsed));
+    visualModes[active], phase, tilt, signal, input?.frequencies, intensity, !reducedMotion.matches, highEnergyMotion, elapsed, performanceSet));
   visualCanvas.hidden = !rendered;
   canvas.hidden = rendered;
   if (rendered) {
@@ -1045,7 +1073,10 @@ function frame(now) {
     } else {
       previousScene = undefined;
     }
-    renderers[active](x, y, scale, activity, intensity);
+    const fallback = active === 'vj'
+      ? [drawInterference, drawPrism, drawTessellation, drawLissajous][performanceSet.index % motifs.length]
+      : renderers[active];
+    fallback(x, y, scale, activity, intensity);
     pen.globalAlpha = 1;
   }
   requestAnimationFrame(frame);
