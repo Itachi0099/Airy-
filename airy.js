@@ -8,6 +8,7 @@ const micButton = byId('mic');
 const demoButton = byId('demo');
 const tabButton = byId('tab-audio');
 const outputDevice = byId('output-device');
+const musicFocus = byId('music-focus');
 const media = navigator.mediaDevices;
 const styles = [...document.querySelectorAll('[data-style]')];
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -108,10 +109,13 @@ async function audioContext() {
 function connect(mode, node, audio, stream) {
   const analyser = audio.createAnalyser();
   analyser.fftSize = 2048;
-  analyser.smoothingTimeConstant = .45;
+  analyser.smoothingTimeConstant = mode === 'mic' ? .25 : .45;
   node.connect(analyser);
   if (!stream) analyser.connect(audio.destination);
   input = { mode, node, analyser, stream, frequencies: new Uint8Array(analyser.frequencyBinCount), waveform: new Float32Array(analyser.fftSize) };
+  if (mode === 'mic') {
+    input.room = { spectrum: new Float32Array(analyser.frequencyBinCount), evidence: 0, open: false };
+  }
   showSource();
   showScene();
   return input;
@@ -150,7 +154,7 @@ micButton.onclick = async () => {
         }
       };
     }
-    setMessage('Play music near your microphone.');
+    setMessage('Play music near your microphone. Turn off the noise filter for quiet or percussion-only tracks.');
     refreshOutput();
   } catch (error) {
     stream?.getTracks().forEach(track => track.stop());
@@ -273,17 +277,17 @@ tabButton.onclick = async () => {
     return;
   }
   if (!media?.getDisplayMedia) {
-    setMessage('Tab audio is unavailable in this browser. Try opening an audio file.');
+    setMessage('This browser cannot share audio here. Open a local audio file or try desktop Chrome or Edge.');
     return;
   }
   const version = ++sourceVersion;
   tabButton.disabled = true;
   let stream;
   try {
-    stream = await media.getDisplayMedia({ video: true, audio: true, systemAudio: 'include', selfBrowserSurface: 'exclude' });
+    stream = await media.getDisplayMedia({ video: { displaySurface: 'browser' }, audio: { suppressLocalAudioPlayback: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' });
     if (version !== sourceVersion) return;
     if (!stream.getAudioTracks().length) {
-      setMessage('No audio shared. Choose a playing tab and turn on Share audio.');
+      setMessage('No audio shared. In the picker, choose the music tab and enable Share audio. If audio sharing is unavailable, open a local audio file.');
       return;
     }
     const audio = await audioContext();
@@ -305,7 +309,7 @@ tabButton.onclick = async () => {
     showScene();
   } catch (error) {
     if (version === sourceVersion) setMessage(error.name === 'NotAllowedError'
-      ? 'Tab sharing canceled or blocked.' : 'Tab audio could not start.');
+      ? 'Tab sharing canceled or blocked. Open Airy in its own browser tab and try again, or open a local audio file.' : 'Tab audio could not start. Open a local audio file or try desktop Chrome or Edge.');
   } finally {
     if (input?.stream !== stream) stream?.getTracks().forEach(track => track.stop());
     tabButton.disabled = false;
@@ -325,11 +329,19 @@ function describeOutput() {
   const automatic = outputDevice.value === 'auto';
   const output = automatic ? detectedOutput : outputDevice.value;
   const device = { speakers: 'Speakers', headphones: 'Headphones', earphones: 'Earphones or earbuds' }[output];
-  const tip = output === 'speakers' ? 'Use the microphone for sound in the room.'
-    : 'Use tab audio or a local file for direct input.';
+  const headphones = output === 'headphones' || output === 'earphones';
+  const canShare = Boolean(media?.getDisplayMedia);
+  const tip = headphones
+    ? (canShare ? 'Choose Share tab audio and select the playing tab, or open a local file.'
+      : 'Tab sharing is unavailable here. Open a local audio file.')
+    : 'Use the microphone for sound in the room.';
   byId('device-note').textContent = device
-    ? device + (automatic ? ' detected from the browser default. ' : ' selected. ') + tip
-    : 'Output type unavailable. Select yours or use tab audio or a file.';
+    ? device + (automatic ? ' reported by the browser. ' : ' selected. ') + tip
+    : 'The browser did not report what you’re listening on. Select your device above.';
+  micButton.classList.toggle('primary', !headphones);
+  tabButton.classList.toggle('primary', headphones && canShare);
+  byId('upload').classList.toggle('primary', headphones && !canShare);
+
 }
 
 async function refreshOutput() {
@@ -379,12 +391,53 @@ function band(frequencies, low, high) {
   return end > start ? total / ((end - start) * 255) : 0;
 }
 
+function acceptRoomAudio(room, analyser, rms, elapsed) {
+  analyser.getFloatFrequencyData(room.spectrum);
+  const binHz = context.sampleRate / analyser.fftSize;
+  const first = Math.ceil(80 / binHz);
+  const last = Math.min(room.spectrum.length, Math.floor(4600 / binHz));
+  let peak = first;
+  for (let bin = first + 1; bin < last; bin++) {
+    if (room.spectrum[bin] > room.spectrum[peak]) peak = bin;
+  }
+  const peakDb = room.spectrum[peak];
+  let peakPower = 0;
+  let totalPower = 0;
+  if (rms >= .004 && Number.isFinite(peakDb)) {
+    for (let bin = first; bin < last; bin++) {
+      const power = 10 ** ((room.spectrum[bin] - peakDb) / 10);
+      totalPower += power;
+      if (Math.abs(bin - peak) <= 2) peakPower += power;
+    }
+  }
+  // Sustained narrow peaks are evidence of musical tones. Room transients usually spread out.
+  const tonal = totalPower > 0 && peakPower / totalPower > .20;
+  room.evidence = Math.max(0, Math.min(.7, room.evidence + elapsed * (tonal ? 1 : -.8)));
+  if (room.evidence >= .32) room.open = true;
+  if (room.evidence === 0) room.open = false;
+  return room.open && tonal;
+}
+
+musicFocus.onchange = () => {
+  if (!input?.room) return;
+  input.room.evidence = 0;
+  input.room.open = false;
+  rhythm = newRhythm();
+};
+
 function analyze(now, elapsed) {
   if (!input) return;
   const { analyser, frequencies, waveform } = input;
   analyser.getByteFrequencyData(frequencies);
   analyser.getFloatTimeDomainData(waveform);
-  const rms = Math.sqrt(waveform.reduce((sum, sample) => sum + sample * sample, 0) / waveform.length);
+  let rms = Math.sqrt(waveform.reduce((sum, sample) => sum + sample * sample, 0) / waveform.length);
+  const room = musicFocus.checked ? input.room : null;
+  const accepted = !room || acceptRoomAudio(room, analyser, rms, elapsed);
+  if (!accepted) {
+    rms = 0;
+    frequencies.fill(0);
+    waveform.fill(0);
+  }
   const bass = band(frequencies, 40, 175);
   const high = band(frequencies, 1900, 7000);
   const smooth = 1 - Math.exp(-elapsed * 11);
@@ -392,22 +445,23 @@ function analyze(now, elapsed) {
   signal.bass += (bass - signal.bass) * smooth;
   signal.high += (high - signal.high) * smooth;
   signal.beat *= Math.exp(-elapsed * 6);
-  const bands = onsetBands.map(([low, high]) => band(frequencies, low, high));
+  const bands = accepted ? onsetBands.map(([low, high]) => band(frequencies, low, high)) : null;
   trackRhythm(now, elapsed, rms, bands);
 }
 
 function trackRhythm(now, elapsed, rms, bands) {
+  const interval = now - rhythm.lastTempoAttack;
+  if (interval > 1800) {
+    rhythm.bpm = rhythm.confidence = 0;
+    rhythm.intervals.length = 0;
+  }
+  if (!bands) return;
   const previous = rhythm.previousBands ?? bands;
   const flux = Math.max(0, ...bands.map((level, index) => level - previous[index]));
   rhythm.previousBands = bands;
   const threshold = Math.max(.018, rhythm.flux * 2.8);
   rhythm.flux += (flux - rhythm.flux) * (1 - Math.exp(-elapsed * 5));
 
-  const interval = now - rhythm.lastTempoAttack;
-  if (interval > 1800) {
-    rhythm.bpm = rhythm.confidence = 0;
-    rhythm.intervals.length = 0;
-  }
   if (rms < .009 || flux <= threshold || now - rhythm.lastAttack < 115) return;
 
   rhythm.lastAttack = now;
@@ -433,6 +487,10 @@ function trackRhythm(now, elapsed, rms, bands) {
 }
 
 function readout() {
+  if (input?.room) {
+    const label = !musicFocus.checked ? 'LIVE MICROPHONE' : input.room.open ? 'MUSIC DETECTED' : 'LISTENING FOR MUSIC';
+    byId('source-label').textContent = label;
+  }
   byId('tempo').textContent = rhythm.bpm ? rhythm.bpm + ' BPM' : '—';
   byId('tempo-confidence').textContent = rhythm.bpm ? (rhythm.confidence >= .76 ? 'High' : 'Moderate') : '—';
   byId('energy').textContent = input ? Math.round(signal.energy * 100) + '%' : '—';
