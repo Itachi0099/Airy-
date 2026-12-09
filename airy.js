@@ -34,7 +34,13 @@ const spectrogramColors = Array.from({ length: 256 }, (_, value) => {
     29 + 121 * Math.sin(strength * Math.PI) + 115 * strength ** 3
   ];
 });
-const signal = { energy: 0, bass: 0, high: 0, beat: 0, bpm: 0, flux: 0, previous: 0, lastBeat: -Infinity, intervals: [] };
+const signal = { energy: 0, bass: 0, high: 0, beat: 0 };
+const onsetBands = [[40, 175], [175, 900], [900, 2800], [2800, 9000]];
+const newRhythm = () => ({
+  previousBands: null, flux: 0, lastAttack: -Infinity, lastTempoAttack: -Infinity,
+  intervals: [], bpm: 0, confidence: 0
+});
+let rhythm = newRhythm();
 
 function setMessage(message = 'Audio analysis runs on this device.') {
   byId('message').textContent = message;
@@ -61,7 +67,8 @@ function releaseInput() {
       previous.node.stop();
     }
   }
-  Object.assign(signal, { energy: 0, bass: 0, high: 0, beat: 0, bpm: 0, flux: 0, previous: 0, lastBeat: -Infinity, intervals: [] });
+  Object.assign(signal, { energy: 0, bass: 0, high: 0, beat: 0 });
+  rhythm = newRhythm();
   spectrogramPen.clearRect(0, 0, spectrogram.width, spectrogram.height);
   spectrogramColumn = 0;
   lastSpectrogramSample = -Infinity;
@@ -233,36 +240,49 @@ function analyze(now, elapsed) {
   signal.bass += (bass - signal.bass) * smooth;
   signal.high += (high - signal.high) * smooth;
   signal.beat *= Math.exp(-elapsed * 6);
-  const flux = Math.max(0, bass - signal.previous);
-  const threshold = Math.max(.017, signal.flux * 2.5);
-  signal.flux += (flux - signal.flux) * .08;
-  signal.previous = bass;
+  const bands = onsetBands.map(([low, high]) => band(frequencies, low, high));
+  trackRhythm(now, elapsed, rms, bands);
+}
 
-  const interval = now - signal.lastBeat;
-  if (interval > 2200) {
-    signal.bpm = 0;
-    signal.intervals.length = 0;
+function trackRhythm(now, elapsed, rms, bands) {
+  const previous = rhythm.previousBands ?? bands;
+  const flux = Math.max(0, ...bands.map((level, index) => level - previous[index]));
+  rhythm.previousBands = bands;
+  const threshold = Math.max(.018, rhythm.flux * 2.8);
+  rhythm.flux += (flux - rhythm.flux) * (1 - Math.exp(-elapsed * 5));
+
+  const interval = now - rhythm.lastTempoAttack;
+  if (interval > 1800) {
+    rhythm.bpm = rhythm.confidence = 0;
+    rhythm.intervals.length = 0;
   }
-  if (flux > threshold && bass > .15 && rms > .009 && interval > 280) {
-    signal.lastBeat = now;
-    signal.beat = 1;
-    if (interval <= 1100) {
-      signal.intervals.push(interval);
-      if (signal.intervals.length > 8) signal.intervals.shift();
-      const ordered = [...signal.intervals].sort((a, b) => a - b);
-      const median = ordered[Math.floor(ordered.length / 2)];
-      const matching = ordered.filter(value => Math.abs(value - median) < median * .19);
-      if (matching.length >= 3 && matching.length >= ordered.length * .6) {
-        signal.bpm = Math.round(60000 * matching.length / matching.reduce((sum, value) => sum + value, 0));
-      } else {
-        signal.bpm = 0;
-      }
-    }
+  if (rms < .009 || flux <= threshold || now - rhythm.lastAttack < 115) return;
+
+  rhythm.lastAttack = now;
+  signal.beat = Math.min(1, .32 + flux * 5);
+  // Short subdivisions can animate the scene without setting its tempo.
+  if (interval < 285 || flux < Math.max(.029, threshold)) return;
+  rhythm.lastTempoAttack = now;
+  if (interval > 1250) {
+    rhythm.intervals.length = 0;
+    rhythm.bpm = rhythm.confidence = 0;
+    return;
   }
+
+  rhythm.intervals.push(interval);
+  if (rhythm.intervals.length > 8) rhythm.intervals.shift();
+  const ordered = [...rhythm.intervals].sort((a, b) => a - b);
+  const median = ordered[Math.floor(ordered.length / 2)];
+  const matching = ordered.filter(value => Math.abs(value - median) < median * .14);
+  const mean = matching.reduce((sum, value) => sum + value, 0) / matching.length;
+  const jitter = matching.reduce((sum, value) => sum + Math.abs(value - mean), 0) / (matching.length * mean);
+  rhythm.confidence = Math.min(1, matching.length / 4) * (matching.length / ordered.length) * (1 - jitter * 3);
+  rhythm.bpm = matching.length >= 3 && rhythm.confidence >= .48 ? Math.round(60000 / mean) : 0;
 }
 
 function readout() {
-  byId('tempo').textContent = signal.bpm ? signal.bpm + ' BPM' : '—';
+  byId('tempo').textContent = rhythm.bpm ? rhythm.bpm + ' BPM' : '—';
+  byId('tempo-confidence').textContent = rhythm.bpm ? (rhythm.confidence >= .76 ? 'High' : 'Moderate') : '—';
   byId('energy').textContent = input ? Math.round(signal.energy * 100) + '%' : '—';
   let vibe = '—';
   if (input && signal.energy >= .035) {
@@ -433,9 +453,35 @@ function drawSpectrogram(x, y, scale, activity, intensity) {
   }
 }
 
+const particles = Array.from({ length: 340 }, (_, index) => ({
+  angle: index * Math.PI * (3 - Math.sqrt(5)),
+  orbit: Math.sqrt((index + .5) / 340),
+  drift: .2 + (index % 13) / 26,
+  size: .65 + (index % 9) / 8
+}));
+
+function drawParticles(x, y, scale, activity, intensity) {
+  halo(x, y, scale * .58, [[0, '#233957'], [.5, '#171d36'], [1, '#171d3600']]);
+  const motion = reducedMotion.matches ? 0 : intensity;
+  const spread = .27 + motion * signal.bass * .09;
+  const flash = motion * signal.beat;
+  for (const particle of particles) {
+    const angle = particle.angle + phase * particle.drift;
+    const ripple = Math.sin(particle.orbit * 12 - phase * 2 + particle.angle) * .028;
+    const radius = scale * particle.orbit * (spread + ripple + flash * .07);
+    const px = x + Math.cos(angle) * radius * 1.15;
+    const py = y + Math.sin(angle) * radius * .78;
+    const hue = 187 + particle.orbit * 75 + signal.high * 24;
+    pen.fillStyle = 'hsla(' + hue + ', 82%, 72%, ' + (.28 + particle.orbit * .44 + activity * .16) + ')';
+    pen.beginPath();
+    pen.arc(px, py, particle.size + flash * .64, 0, 2 * Math.PI);
+    pen.fill();
+  }
+}
+
 const renderers = {
   aurora: drawAurora, pulse: drawPulse, spectrum: drawSpectrum,
-  lissajous: drawLissajous, spectrogram: drawSpectrogram
+  lissajous: drawLissajous, spectrogram: drawSpectrogram, particles: drawParticles
 };
 
 function frame(now) {
@@ -462,7 +508,7 @@ function frame(now) {
   const scale = Math.min(width, height * 1.24);
   const intensity = Number(byId('intensity').value) / 100;
   const activity = reducedMotion.matches ? 0 : intensity * (signal.energy * .65 + signal.beat * .35);
-  const tempoRate = signal.bpm ? signal.bpm / 120 : 1;
+  const tempoRate = rhythm.bpm ? rhythm.bpm / 120 : 1;
   if (!reducedMotion.matches) phase += elapsed * (.18 + activity * 1.35 * tempoRate);
   const x = width * .5;
   const y = height * .51;
