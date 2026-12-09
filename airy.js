@@ -6,7 +6,7 @@ const stage = canvas.parentElement;
 const pen = canvas.getContext('2d');
 const visualCanvas = byId('visual-engine');
 const visualEngine = createVisualEngine(visualCanvas);
-const visualModes = { interference: 0, prism: 1, tessellation: 2 };
+const visualModes = { interference: 0, prism: 1, tessellation: 2, rave: 3, club: 4, psychedelic: 5 };
 const micButton = byId('mic');
 const demoButton = byId('demo');
 const tabButton = byId('tab-audio');
@@ -28,6 +28,9 @@ let input;
 let pendingMic = false;
 let sourceVersion = 0;
 let scene = 'auto';
+const musicProfile = byId('music-profile');
+let highEnergyMotion = false;
+let visualsPaused = false;
 let automaticScene = 'interference';
 let candidateScene = '';
 let candidateSince = 0;
@@ -37,7 +40,7 @@ let transitionAt = 0;
 let profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
 let pointer = { x: 0, y: 0 };
 let tilt = { x: 0, y: 0 };
-const sceneNames = { auto: 'Auto', interference: 'Chrome', prism: 'Vault', tessellation: 'Relief' };
+const sceneNames = { auto: 'Auto', interference: 'Chrome', prism: 'Vault', tessellation: 'Relief', rave: 'Rave', club: 'Club', psychedelic: 'Psychedelic' };
 let lastReadout = 0;
 let phase = 0;
 let lastFrame;
@@ -251,10 +254,10 @@ byId('file').onchange = event => {
 };
 byId('intensity').oninput = event => { byId('intensity-value').value = event.target.value + '%'; };
 function showScene() {
-  const active = scene === 'auto' ? automaticScene : scene;
+  const active = scene === 'auto' ? (musicProfile.value === 'auto' ? automaticScene : musicProfile.value) : scene;
   byId('scene-name').textContent = (sceneNames[active] ?? active).toUpperCase();
   byId('director-note').textContent = scene === 'auto'
-    ? (input ? 'Auto chooses a form from the track’s rhythm and texture.' : 'Play audio to shape the material in real time.')
+    ? (musicProfile.value !== 'auto' ? 'Following your music profile.' : input ? 'Auto estimates a style from rhythm and texture.' : 'Play audio to shape the visuals in real time.')
     : (sceneNames[scene] ? 'Move across the stage or use arrow keys to bend the geometry.' : '');
 }
 
@@ -266,6 +269,40 @@ for (const button of styles) {
     for (const option of styles) option.setAttribute('aria-pressed', String(button === option));
   };
 }
+
+musicProfile.onchange = () => styles.find(button => button.dataset.style === 'auto').click();
+
+const motionButton = byId('live-motion');
+const warning = byId('motion-warning');
+const pauseButton = byId('pause-visuals');
+function setHighEnergy(enabled) {
+  highEnergyMotion = enabled && !reducedMotion.matches;
+  motionButton.setAttribute('aria-pressed', String(highEnergyMotion));
+  motionButton.textContent = highEnergyMotion ? 'Use gentle motion' : 'Enable high-energy motion';
+}
+motionButton.onclick = () => {
+  if (highEnergyMotion) setHighEnergy(false);
+  else if (!reducedMotion.matches) {
+    warning.returnValue = '';
+    warning.showModal();
+  }
+};
+warning.addEventListener('close', () => setHighEnergy(warning.returnValue === 'enable'));
+function respectMotionPreference() {
+  motionButton.disabled = reducedMotion.matches;
+  if (reducedMotion.matches) setHighEnergy(false);
+  motionButton.title = reducedMotion.matches ? 'Your system requests reduced motion.' : '';
+}
+reducedMotion.addEventListener('change', respectMotionPreference);
+respectMotionPreference();
+
+pauseButton.onclick = () => {
+  visualsPaused = !visualsPaused;
+  const label = visualsPaused ? 'Resume visuals' : 'Pause visuals';
+  pauseButton.setAttribute('aria-label', label);
+  pauseButton.title = label;
+  pauseButton.textContent = visualsPaused ? '▶' : 'Ⅱ';
+};
 
 stage.addEventListener('pointermove', event => {
   const bounds = stage.getBoundingClientRect();
@@ -830,6 +867,16 @@ function drawParticles(x, y, scale, activity, intensity) {
   }
 }
 
+function pickMusicScene(profile, rhythm) {
+  if (rhythm.confidence >= .52 && profile.pulse > .15) {
+    if (rhythm.bpm >= 138) return profile.high > .32 && profile.bass > .31 ? 'psychedelic' : 'rave';
+    if (rhythm.bpm >= 102) return 'club';
+    return 'prism';
+  }
+  if (profile.pulse > .24 && profile.bass > .30) return 'club';
+  return profile.high > .23 || profile.energy > .44 ? 'tessellation' : 'interference';
+}
+
 function updateDirector(now, elapsed) {
   if (!input) return;
   const blend = 1 - Math.exp(-elapsed / 1.4);
@@ -837,13 +884,12 @@ function updateDirector(now, elapsed) {
   profile.bass += (signal.bass - profile.bass) * blend;
   profile.high += (signal.high - profile.high) * blend;
   profile.pulse += (signal.beat - profile.pulse) * blend;
-  if (scene !== 'auto' || profile.energy < .025) {
+  if (scene !== 'auto' || musicProfile.value !== 'auto' || reducedMotion.matches || visualsPaused || profile.energy < .025) {
     candidateScene = '';
     return;
   }
 
-  const target = rhythm.confidence >= .52 && profile.pulse > .15 ? 'prism'
-    : profile.high > .23 || profile.energy > .44 ? 'tessellation' : 'interference';
+  const target = pickMusicScene(profile, rhythm);
   if (target !== candidateScene) {
     candidateScene = target;
     candidateSince = now;
@@ -935,6 +981,7 @@ function drawTessellation(x, y, scale, activity) {
 
 const renderers = {
   interference: drawInterference, prism: drawPrism, tessellation: drawTessellation,
+  rave: drawPrism, club: drawInterference, psychedelic: drawTessellation,
   aurora: drawAurora, pulse: drawPulse, spectrum: drawSpectrum,
   lissajous: drawLissajous, spectrogram: drawSpectrogram, particles: drawParticles
 };
@@ -949,21 +996,26 @@ function frame(now) {
     readout();
     lastReadout = now;
   }
+  if (visualsPaused) {
+    requestAnimationFrame(frame);
+    return;
+  }
   const width = stage.clientWidth;
   const height = stage.clientHeight;
   const scale = Math.min(width, height * 1.24);
   const intensity = Number(byId('intensity').value) / 100;
+  const motionBoost = highEnergyMotion ? 1.55 : 1;
   const activity = reducedMotion.matches ? 0 : intensity * (signal.energy * .65 + signal.beat * .35);
   const tempoRate = rhythm.bpm ? rhythm.bpm / 120 : 1;
-  if (!reducedMotion.matches) phase += elapsed * (.18 + activity * 1.35 * tempoRate);
+  if (!reducedMotion.matches) phase += elapsed * (.18 + activity * 1.35 * tempoRate) * motionBoost;
   const ease = 1 - Math.exp(-elapsed * 5);
   tilt.x += ((reducedMotion.matches ? 0 : pointer.x) - tilt.x) * ease;
   tilt.y += ((reducedMotion.matches ? 0 : pointer.y) - tilt.y) * ease;
   const x = width * .5;
   const y = height * .50;
-  const active = scene === 'auto' ? automaticScene : scene;
+  const active = scene === 'auto' ? (musicProfile.value === 'auto' ? automaticScene : musicProfile.value) : scene;
   const rendered = visualModes[active] !== undefined && Boolean(visualEngine?.draw(width, height,
-    visualModes[active], phase, tilt, signal, input?.frequencies, intensity, !reducedMotion.matches));
+    visualModes[active], phase, tilt, signal, input?.frequencies, intensity, !reducedMotion.matches, highEnergyMotion, elapsed));
   visualCanvas.hidden = !rendered;
   canvas.hidden = rendered;
   if (rendered) {

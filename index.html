@@ -24,7 +24,7 @@
         <canvas id="visual-engine" aria-hidden="true" hidden></canvas>
         <div class="stage-top">
           <div class="scene-label"><b></b><span id="scene-name">CHROME</span></div>
-          <button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button>
+          <div class="stage-actions"><button id="pause-visuals" class="icon-button" type="button" aria-label="Pause visuals" title="Pause visuals">Ⅱ</button><button id="fullscreen" class="icon-button" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">⛶</button></div>
         </div>
         <div class="stage-bottom"><span id="source-label">WAITING FOR AUDIO</span><div class="meter" aria-hidden="true"></div></div>
       </div>
@@ -68,10 +68,22 @@
           <button type="button" data-style="interference" aria-pressed="false">Chrome</button>
           <button type="button" data-style="prism" aria-pressed="false">Vault</button>
           <button type="button" data-style="tessellation" aria-pressed="false">Relief</button>
+          <button type="button" data-style="rave" aria-pressed="false">Rave</button>
+          <button type="button" data-style="club" aria-pressed="false">Club</button>
+          <button type="button" data-style="psychedelic" aria-pressed="false">Psychedelic</button>
         </div>
         <p id="director-note">Auto chooses a scene from the sound it hears.</p>
         <label class="range-label" for="intensity">Intensity <output id="intensity-value">65%</output></label>
         <input id="intensity" type="range" min="0" max="100" value="65">
+        <label for="music-profile">Music profile</label>
+        <select id="music-profile">
+          <option value="auto">Detect from audio</option>
+          <option value="rave">Techno / Hard dance</option>
+          <option value="club">House / Garage</option>
+          <option value="psychedelic">Psytrance / Psychedelic</option>
+        </select>
+        <p id="photosensitivity">Photosensitivity warning. Bright moving patterns may affect people with photosensitive epilepsy.</p>
+        <button id="live-motion" type="button" aria-pressed="false" aria-describedby="photosensitivity">Enable high-energy motion</button>
         <details>
           <summary>Classic visuals</summary>
           <div class="styles" role="group" aria-label="Classic visual styles">
@@ -88,5 +100,13 @@
   </div>
 </main>
 </div>
+<dialog id="motion-warning" aria-labelledby="motion-title" aria-describedby="motion-description">
+  <h2 id="motion-title">Photosensitivity warning</h2>
+  <p id="motion-description">High-energy motion adds faster movement and stronger beat accents. Bright moving patterns may affect people with photosensitive epilepsy. Use Pause visuals on the stage to stop movement at any time.</p>
+  <form method="dialog" class="dialog-actions">
+    <button value="cancel" autofocus>Keep gentle motion</button>
+    <button value="enable" class="primary">Enable high-energy motion</button>
+  </form>
+</dialog>
 </body>
 </html>

@@ -63,3 +63,15 @@ dd { margin: 3px 0 0; font-size: clamp(12px, 1.5vw, 17px); font-weight: 600; fon
 .focus-control input { margin: 1px 0 0; accent-color: var(--accent); }
 
 .app-actions { margin-top: 6px; }
+
+.stage-actions { display: flex; gap: 6px; }
+#pause-visuals { font-size: 17px; }
+#photosensitivity { margin-top: 13px; color: #e3c599; }
+#live-motion { width: 100%; margin-top: 7px; font-size: 12px; }
+#live-motion[aria-pressed="true"] { border-color: #829368; color: var(--accent); }
+#motion-warning { width: min(470px, calc(100vw - 32px)); background: #171824; border: 1px solid var(--border); border-radius: 14px; color: inherit; padding: 20px; }
+#motion-warning::backdrop { background: #08090dcf; }
+#motion-warning p { line-height: 1.5; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+.dialog-actions button { font-size: 13px; }
+.dialog-actions .primary { color: #18200e; background: var(--accent); font-weight: 700; }

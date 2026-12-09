@@ -16,6 +16,7 @@ function createVisualEngine(canvas) {
     uniform vec4 levels;
     uniform float time;
     uniform float scene;
+    uniform float liveMotion;
     uniform sampler2D spectrum;
     const float PI = 3.14159265;
 
@@ -94,8 +95,64 @@ function createVisualEngine(canvas) {
       return mix(vec3(.82,.13,.045), vec3(1.0,.73,.34), f);
     }
 
+    float beam(float distance, float width) {
+      float x = distance / width;
+      return exp(-x * x);
+    }
+
+    vec3 liveSet(vec2 uv) {
+      vec2 p = uv + pointer * vec2(.18, -.16);
+      float radius = length(p);
+      float angle = atan(p.y, p.x + .00001);
+      float band = texture2D(spectrum, vec2(fract(angle / (2.0 * PI) + .5), .5)).r;
+      float accent = levels.w * (.25 + liveMotion * .4);
+      if (scene < 3.5) {
+        // A moving angular tunnel with rails that bend toward bass transients.
+        vec2 q = rotate(.13 * sin(time * .6)) * p;
+        float turn = abs(q.x) + abs(q.y) * (.84 + levels.y * .28);
+        float depth = log(1.0 + turn * 5.5) * (4.0 + levels.x * .7);
+        float stripes = beam(sin(depth - time * 1.25 - accent * .35), .13 + band * .10);
+        float spokes = beam(sin(angle * 8.0 + radius * (1.2 + levels.y)), .27);
+        float rim = beam(turn - .83 - levels.x * .16, .028);
+        vec3 cyan = vec3(.08, .55, .78);
+        vec3 violet = vec3(.42, .15, .86);
+        vec3 glow = mix(cyan, violet, .5 + .5 * sin(depth * .74 + angle * 2.0));
+        vec3 color = vec3(.017,.024,.042) + glow * (.11 + .37 * stripes + .23 * spokes + .3 * rim);
+        return color * (.72 + .22 * exp(-radius * radius));
+      }
+      if (scene < 4.5) {
+        // Side-lit club beams and speaker rings, with a low-lit background.
+        float beams = 0.0;
+        for (int i = 0; i < 9; i++) {
+          float k = float(i) - 4.0;
+          float sweep = sin(time * .66 + k * .52) * (.13 + levels.y * .18);
+          float d = (p.x - (k * .19 + sweep) * (p.y + .57)) + k * .044;
+          beams += beam(d, .018 + band * .016);
+        }
+        float ring = beam(sin(radius * 16.0 - time * 1.1 - levels.x * 1.25), .15);
+        float floorGlow = exp(-abs(p.y + .22) * 3.5);
+        vec3 amber = vec3(.83,.46,.14);
+        vec3 purple = vec3(.27,.19,.54);
+        return vec3(.023,.017,.035) + amber * min(.42, beams * (.09 + accent * .08)) * floorGlow
+          + purple * ring * .24 * exp(-radius * radius * .54) + amber * floorGlow * .10;
+      }
+      // Folded polar coordinates form a living kaleidoscope from the frequency spectrum.
+      float symmetry = abs(sin(angle * (6.0 + levels.z * 1.1) + time * .63));
+      float weave = sin(radius * (17.0 + levels.y * 8.0) + symmetry * (5.0 + levels.x * 2.2) - time * 1.5);
+      float contour = beam(weave, .20 + accent * .08);
+      float petals = beam(sin(angle * 6.0 - radius * 5.5 + time * .54), .31);
+      float lattice = .5 + .5 * cos(weave * 2.4 + symmetry * 6.0 - radius * 2.0 + band * 2.6);
+      vec3 ink = mix(vec3(.28,.17,.67), vec3(.10,.68,.57), lattice);
+      return vec3(.020,.016,.038) + ink * (.16 + .32 * contour + .23 * petals)
+        * (.62 + .35 * exp(-radius * radius * .56));
+    }
+
     void main() {
       vec2 uv = (2.0 * gl_FragCoord.xy - resolution) / min(resolution.x, resolution.y);
+      if (scene >= 2.5) {
+        gl_FragColor = vec4(pow(liveSet(uv), vec3(.84)), 1.0);
+        return;
+      }
       vec3 ray = normalize(vec3(uv * .67, -1.8));
       vec3 origin = vec3(0.0, 0.0, 3.45);
       vec3 color = vec3(.014,.014,.027);
@@ -172,7 +229,7 @@ function createVisualEngine(canvas) {
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
     gl.enableVertexAttribArray(position);
 
-    uniforms = Object.fromEntries(['resolution', 'pointer', 'levels', 'time', 'scene', 'spectrum']
+    uniforms = Object.fromEntries(['resolution', 'pointer', 'levels', 'time', 'scene', 'spectrum', 'liveMotion']
       .map(name => [name, gl.getUniformLocation(program, name)]));
     audioBands = new Uint8Array(64);
     texture = gl.createTexture();
@@ -199,10 +256,18 @@ function createVisualEngine(canvas) {
     try { initialize(); } catch { program = null; }
   });
 
+  let resolutionScale = 1;
+  let averageFrameTime = 1 / 60;
+  let frames = 0;
   return {
-    draw(width, height, scene, time, pointer, levels, frequencies, intensity, motion) {
+    draw(width, height, scene, time, pointer, levels, frequencies, intensity, motion, highEnergy = false, elapsed = 1 / 60) {
       if (!program || gl.isContextLost() || !width || !height) return false;
-      const ratio = Math.min(1.2, devicePixelRatio, 780 / Math.min(width, height), 1400 / Math.max(width, height));
+      averageFrameTime += (elapsed - averageFrameTime) * .12;
+      if (++frames % 15 === 0) {
+        if (averageFrameTime > .036) resolutionScale = Math.max(.40, resolutionScale - .15);
+        else if (averageFrameTime < .021) resolutionScale = Math.min(1, resolutionScale + .075);
+      }
+      const ratio = resolutionScale * Math.min(1.2, devicePixelRatio, 780 / Math.min(width, height), 1400 / Math.max(width, height));
       const w = Math.max(1, Math.round(width * ratio));
       const h = Math.max(1, Math.round(height * ratio));
       if (canvas.width !== w || canvas.height !== h) {
@@ -212,7 +277,7 @@ function createVisualEngine(canvas) {
       }
       for (let i = 0; i < audioBands.length; i++) {
         const bin = Math.floor(1.1 ** i);
-        const target = (frequencies?.[bin] ?? 0) * intensity;
+        const target = (motion ? (frequencies?.[bin] ?? 0) : 0) * intensity;
         audioBands[i] = Math.round(audioBands[i] * .74 + target * .26);
       }
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, audioBands.length, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, audioBands);
@@ -223,6 +288,7 @@ function createVisualEngine(canvas) {
         levels.high * geometry, levels.beat * geometry);
       gl.uniform1f(uniforms.time, time);
       gl.uniform1f(uniforms.scene, scene);
+      gl.uniform1f(uniforms.liveMotion, highEnergy && motion ? 1 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       return true;
     }
