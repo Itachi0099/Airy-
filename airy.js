@@ -27,9 +27,11 @@ let pendingMic = false;
 let sourceVersion = 0;
 const musicProfile = byId('music-profile');
 const speedControl = byId('visual-speed');
+const smoothingControl = byId('visual-smoothing');
+const spectrumSize = 64;
 let highEnergyMotion = false;
 let visualsPaused = false;
-let profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
+let profile = { energy: 0, bass: 0, mid: 0, high: 0, pulse: 0 };
 const motifs = ['Ink', 'Prism Field', 'Signal', 'Lattice', 'Laser Array', 'Warehouse',
   'Moiré Grid', 'Concrete Corridor', 'Scanlines', 'Julia Bloom', 'Radial Loom', 'Rave Tunnel'];
 const cueOrders = {
@@ -48,7 +50,9 @@ let performanceSet = newPerformance();
 let lastReadout = 0;
 let phase = 0;
 let lastFrame;
-const signal = { energy: 0, bass: 0, high: 0, beat: 0, kick: 0, hat: 0 };
+let frameRequest = null;
+let stageVisible = true;
+const signal = { energy: 0, bass: 0, mid: 0, high: 0, beat: 0, kick: 0, hat: 0 };
 const onsetBands = [[40, 175], [175, 900], [900, 2800], [2800, 9000]];
 const newRhythm = () => ({
   previousBands: null, flux: 0, lastAttack: -Infinity, lastTempoAttack: -Infinity,
@@ -86,13 +90,14 @@ function releaseInput() {
       previous.node.stop();
     }
   }
-  Object.assign(signal, { energy: 0, bass: 0, high: 0, beat: 0, kick: 0, hat: 0 });
+  Object.assign(signal, { energy: 0, bass: 0, mid: 0, high: 0, beat: 0, kick: 0, hat: 0 });
   rhythm = newRhythm();
-  profile = { energy: 0, bass: 0, high: 0, pulse: 0 };
+  profile = { energy: 0, bass: 0, mid: 0, high: 0, pulse: 0 };
   performanceSet = newPerformance();
   showScene();
   showSource();
   readout();
+  scheduleFrame();
 }
 
 async function audioContext() {
@@ -116,13 +121,21 @@ function connect(mode, node, audio, stream) {
   } else if (!stream) {
     analyser.connect(audio.destination);
   }
-  input = { mode, node, analyser, stream, frequencies: new Uint8Array(analyser.frequencyBinCount), waveform: new Float32Array(analyser.fftSize) };
+  input = {
+    mode, node, analyser, stream,
+    frequencies: new Uint8Array(analyser.frequencyBinCount),
+    waveform: new Float32Array(analyser.fftSize),
+    spectrum: new Float32Array(spectrumSize),
+    spectrumRanges: buildSpectrumRanges(analyser.frequencyBinCount, audio.sampleRate / analyser.fftSize)
+  };
   if (silentOutput) input.cleanup = () => silentOutput.disconnect();
   if (mode === 'mic') {
     input.room = { spectrum: new Float32Array(analyser.frequencyBinCount), evidence: 0, open: false };
   }
   showSource();
   showScene();
+  lastFrame = undefined;
+  scheduleFrame();
   return input;
 }
 
@@ -235,7 +248,14 @@ byId('file').onchange = event => {
   event.target.value = '';
   if (file) play('file', file);
 };
-byId('intensity').oninput = event => { byId('intensity-value').value = event.target.value + '%'; };
+byId('intensity').oninput = event => {
+  byId('intensity-value').value = event.target.value + '%';
+  scheduleFrame();
+};
+smoothingControl.oninput = () => {
+  byId('smoothing-value').value = smoothingControl.value + '%';
+  smoothingControl.setAttribute('aria-valuetext', smoothingControl.value + ' percent');
+};
 speedControl.oninput = () => {
   const speed = Number(speedControl.value) / 100;
   byId('speed-value').value = speed + '×';
@@ -257,6 +277,7 @@ musicProfile.onchange = () => {
     nextCue(cueOrders[family][0], family);
   }
   showScene();
+  scheduleFrame();
 };
 
 const motionButton = byId('live-motion');
@@ -279,6 +300,7 @@ function respectMotionPreference() {
   motionButton.disabled = reducedMotion.matches;
   if (reducedMotion.matches) setHighEnergy(false);
   motionButton.title = reducedMotion.matches ? 'Your system requests reduced motion.' : '';
+  scheduleFrame();
 }
 reducedMotion.addEventListener('change', respectMotionPreference);
 respectMotionPreference();
@@ -289,6 +311,7 @@ pauseButton.onclick = () => {
   pauseButton.setAttribute('aria-label', label);
   pauseButton.title = label;
   pauseButton.textContent = visualsPaused ? '▶' : 'Ⅱ';
+  syncVisualLoop();
 };
 
 tabButton.onclick = async () => {
@@ -566,6 +589,31 @@ musicFocus.onchange = () => {
   rhythm = newRhythm();
 };
 
+function buildSpectrumRanges(binCount, binHz) {
+  const lowerHz = 35;
+  const upperHz = Math.min(16000, binCount * binHz);
+  const ratio = (upperHz / lowerHz) ** (1 / spectrumSize);
+  return Array.from({ length: spectrumSize }, (_, index) => {
+    const low = Math.max(1, Math.min(binCount - 1, Math.round(lowerHz * ratio ** index / binHz)));
+    const high = Math.min(binCount, Math.max(low + 1, Math.round(lowerHz * ratio ** (index + 1) / binHz)));
+    return [low, high];
+  });
+}
+
+function updateSpectrum(source, elapsed) {
+  const { frequencies, spectrum, spectrumRanges } = source;
+  const smoothing = Number(smoothingControl.value) / 100;
+  const attack = 1 - Math.exp(-elapsed / (.018 + smoothing * .052));
+  const release = 1 - Math.exp(-elapsed / (.045 + smoothing * .48));
+  for (let i = 0; i < spectrum.length; i++) {
+    const [low, high] = spectrumRanges[i];
+    let squared = 0;
+    for (let bin = low; bin < high; bin++) squared += frequencies[bin] ** 2;
+    const target = Math.sqrt(squared / (high - low)) / 255;
+    spectrum[i] += (target - spectrum[i]) * (target > spectrum[i] ? attack : release);
+  }
+}
+
 function analyze(now, elapsed) {
   if (!input) return;
   const { analyser, frequencies, waveform } = input;
@@ -580,16 +628,19 @@ function analyze(now, elapsed) {
     waveform.fill(0);
   }
   const bass = band(frequencies, 40, 175);
+  const mid = band(frequencies, 175, 1900);
   const high = band(frequencies, 1900, 7000);
   const smooth = 1 - Math.exp(-elapsed * 11);
   signal.energy += (Math.min(1, rms * 4) - signal.energy) * smooth;
   signal.bass += (bass - signal.bass) * smooth;
+  signal.mid += (mid - signal.mid) * smooth;
   signal.high += (high - signal.high) * smooth;
   signal.beat *= Math.exp(-elapsed * 6);
   signal.kick *= Math.exp(-elapsed * 15);
   signal.hat *= Math.exp(-elapsed * 25);
   const bands = accepted ? onsetBands.map(([low, high]) => band(frequencies, low, high)) : null;
   trackRhythm(now, elapsed, rms, bands);
+  updateSpectrum(input, elapsed);
 }
 
 function trackRhythm(now, elapsed, rms, bands) {
@@ -662,9 +713,9 @@ function readout() {
   }
   byId('vibe').textContent = vibe;
   meter.forEach((bar, index) => {
-    const frequencies = input?.frequencies;
-    const magnitude = frequencies?.[Math.round(1.35 ** index)] ?? 0;
-    bar.style.transform = 'scaleY(' + (.18 + .82 * magnitude / 255) + ')';
+    const bandIndex = Math.round(index * (spectrumSize - 1) / (meter.length - 1));
+    const magnitude = input?.spectrum[bandIndex] ?? 0;
+    bar.style.transform = 'scaleY(' + (.18 + .82 * magnitude) + ')';
   });
 }
 
@@ -689,6 +740,7 @@ function updateProfile(elapsed) {
   const blend = 1 - Math.exp(-elapsed / 1.4);
   profile.energy += (signal.energy - profile.energy) * blend;
   profile.bass += (signal.bass - profile.bass) * blend;
+  profile.mid += (signal.mid - profile.mid) * blend;
   profile.high += (signal.high - profile.high) * blend;
   profile.pulse += (signal.beat - profile.pulse) * blend;
 }
@@ -808,7 +860,27 @@ function advancePerformance(elapsed) {
   }
 }
 
+function scheduleFrame() {
+  if (frameRequest === null && stageVisible && !visualsPaused && !document.hidden) {
+    frameRequest = requestAnimationFrame(frame);
+  }
+}
+
+function syncVisualLoop() {
+  if (document.hidden || visualsPaused || !stageVisible) {
+    if (frameRequest !== null) cancelAnimationFrame(frameRequest);
+    frameRequest = null;
+    lastFrame = undefined;
+    rhythm = newRhythm();
+    signal.beat = signal.kick = signal.hat = 0;
+    return;
+  }
+  scheduleFrame();
+}
+
 function frame(now) {
+  frameRequest = null;
+  if (visualsPaused || document.hidden || !stageVisible) return;
   const elapsed = lastFrame === undefined ? 1 / 60 : Math.min(.1, (now - lastFrame) / 1000);
   lastFrame = now;
   analyze(now, elapsed);
@@ -816,10 +888,6 @@ function frame(now) {
   if (now - lastReadout > 140) {
     readout();
     lastReadout = now;
-  }
-  if (visualsPaused) {
-    requestAnimationFrame(frame);
-    return;
   }
   const width = stage.clientWidth;
   const height = stage.clientHeight;
@@ -837,12 +905,12 @@ function frame(now) {
   const x = width * .5;
   const y = height * .50;
   advancePerformance(elapsed);
-  const rendered = Boolean(visualEngine?.draw(width, height, phase, signal, profile, input?.frequencies,
+  const rendered = Boolean(visualEngine?.draw(width, height, phase, signal, profile, input?.spectrum,
     intensity, !reducedMotion.matches, highEnergyMotion && !restrained, elapsed, performanceSet));
   visualCanvas.hidden = !rendered;
   canvas.hidden = rendered;
   if (rendered) {
-    requestAnimationFrame(frame);
+    if (input) scheduleFrame();
     return;
   }
   const ratio = Math.min(2, devicePixelRatio || 1);
@@ -866,7 +934,13 @@ function frame(now) {
     fallbackMotifs[performanceSet.motif](x, y, scale, activity);
     pen.globalAlpha = 1;
   }
-  requestAnimationFrame(frame);
+  if (input) scheduleFrame();
 }
 
-requestAnimationFrame(frame);
+document.addEventListener('visibilitychange', syncVisualLoop);
+new ResizeObserver(scheduleFrame).observe(stage);
+new IntersectionObserver(([entry]) => {
+  stageVisible = entry.isIntersecting;
+  syncVisualLoop();
+}).observe(stage);
+scheduleFrame();

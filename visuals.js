@@ -292,7 +292,7 @@ function createVisualEngine(canvas) {
   let averageFrameTime = 1 / 60;
   let frames = 0;
   return {
-    draw(width, height, time, levels, profile, frequencies, intensity, motion, highEnergy = false, elapsed = 1 / 60, cue = null) {
+    draw(width, height, time, levels, profile, spectrum, intensity, motion, highEnergy = false, elapsed = 1 / 60, cue = null) {
       if (!program || gl.isContextLost() || !width || !height) return false;
       averageFrameTime += (elapsed - averageFrameTime) * .12;
       if (++frames % 15 === 0) {
@@ -308,14 +308,12 @@ function createVisualEngine(canvas) {
         gl.viewport(0, 0, w, h);
       }
       for (let i = 0; i < audioBands.length; i++) {
-        const bin = Math.floor(1.1 ** i);
-        const target = (motion ? (frequencies?.[bin] ?? 0) : 0) * intensity;
-        audioBands[i] = Math.round(audioBands[i] * .74 + target * .26);
+        audioBands[i] = motion ? Math.round((spectrum?.[i] ?? 0) * intensity * 255) : 0;
       }
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, audioBands.length, 1, gl.LUMINANCE, gl.UNSIGNED_BYTE, audioBands);
       gl.uniform2f(uniforms.resolution, w, h);
       const geometry = motion ? intensity : 0;
-      gl.uniform4f(uniforms.levels, profile.bass * geometry, profile.energy * geometry,
+      gl.uniform4f(uniforms.levels, profile.bass * geometry, profile.mid * geometry,
         profile.high * geometry, levels.beat * geometry);
       gl.uniform2f(uniforms.drums, levels.kick * geometry, levels.hat * geometry);
       gl.uniform1f(uniforms.time, time);
