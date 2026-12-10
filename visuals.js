@@ -85,7 +85,7 @@ function createVisualEngine(canvas) {
 
     vec3 techno(vec2 p, float motif) {
       float vision = 0.0;
-      float hat = drums.y;
+      float hat = drums.y * .16;
       float kick = drums.x;
       if (motif < 6.5) {
         vec2 grid = rotate(.075 + sin(time * .23) * .034) * p;

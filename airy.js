@@ -51,13 +51,11 @@ let lastReadout = 0;
 let phase = 0;
 let lastFrame;
 let frameRequest = null;
+let stillRequested = false;
 let stageVisible = true;
 const signal = { energy: 0, bass: 0, mid: 0, high: 0, beat: 0, kick: 0, hat: 0 };
 const onsetBands = [[40, 175], [175, 900], [900, 2800], [2800, 9000]];
-const newRhythm = () => ({
-  previousBands: null, flux: 0, lastAttack: -Infinity, lastTempoAttack: -Infinity,
-  intervals: [], bpm: 0, confidence: 0
-});
+const { newRhythm, trackRhythm: trackSpectrumRhythm, detectMusicProfile: classifyMusic } = AiryRhythm;
 let rhythm = newRhythm();
 
 function setMessage(message = 'Audio analysis runs on this device.') {
@@ -66,7 +64,7 @@ function setMessage(message = 'Audio analysis runs on this device.') {
 
 function showSource() {
   const mode = input?.mode;
-  byId('status').textContent = { mic: 'Listening', demo: 'Demo playing', file: 'File playing', tab: 'Tab audio live', desktop: 'Desktop audio live', app: 'App audio live' }[mode] ?? 'Standby';
+  byId('status').textContent = { mic: 'Listening', demo: 'Demo playing', file: input?.player?.paused ? 'File paused' : 'File playing', tab: 'Tab audio live', desktop: 'Desktop audio live', app: 'App audio live' }[mode] ?? 'Standby';
   document.querySelector('.status').dataset.live = stage.dataset.live = String(Boolean(mode));
   byId('source-label').textContent = { mic: 'LIVE MICROPHONE', demo: 'DEMO AUDIO', file: 'AUDIO FILE', tab: 'TAB AUDIO', desktop: 'DESKTOP AUDIO', app: 'SELECTED APP AUDIO' }[mode] ?? 'WAITING FOR AUDIO';
   micButton.textContent = mode === 'mic' ? 'Stop microphone' : 'Enable microphone';
@@ -82,6 +80,7 @@ function releaseInput() {
   input = null;
   if (previous) {
     previous.cleanup?.();
+    previous.beatClock?.close();
     previous.node.disconnect();
     previous.analyser.disconnect();
     previous.stream?.getTracks().forEach(track => track.stop());
@@ -95,6 +94,7 @@ function releaseInput() {
   profile = { energy: 0, bass: 0, mid: 0, high: 0, pulse: 0 };
   performanceSet = newPerformance();
   showScene();
+  updateMotionControl();
   showSource();
   readout();
   scheduleFrame();
@@ -132,6 +132,18 @@ function connect(mode, node, audio, stream) {
   if (mode === 'mic') {
     input.room = { spectrum: new Float32Array(analyser.frequencyBinCount), evidence: 0, open: false };
   }
+  const active = input;
+  attachBeatClock(audio, node, () => input === active, estimate => {
+    active.clockTempo = estimate;
+  }).then(clock => {
+    if (!clock) return;
+    if (input !== active) {
+      clock.close();
+      return;
+    }
+    active.beatClock = clock;
+    syncBeatClock();
+  });
   showSource();
   showScene();
   lastFrame = undefined;
@@ -202,38 +214,85 @@ function demoTrack(audio) {
   return buffer;
 }
 
-async function play(mode, file) {
+async function playDemo() {
   const version = ++sourceVersion;
   const wasDemo = input?.mode === 'demo';
   releaseInput();
   setMessage();
-  if (mode === 'demo' && wasDemo) return;
+  if (wasDemo) return;
   try {
     const audio = await audioContext();
-    const buffer = mode === 'demo' ? demoTrack(audio) : await audio.decodeAudioData(await file.arrayBuffer());
     if (version !== sourceVersion) return;
     const node = audio.createBufferSource();
-    node.buffer = buffer;
-    node.loop = mode === 'demo';
-    const active = connect(mode, node, audio);
-    node.onended = () => {
-      if (input === active) {
-        releaseInput();
-        setMessage('Playback finished.');
-      }
-    };
+    node.buffer = demoTrack(audio);
+    node.loop = true;
+    const active = connect('demo', node, audio);
     node.start();
     active.started = true;
-    setMessage(mode === 'demo' ? 'Playing a generated beat.' : file.name);
+    setMessage('Playing a generated beat.');
   } catch {
-    if (version === sourceVersion) {
-      releaseInput();
-      setMessage(mode === 'file' ? 'This audio file could not be played.' : 'The demo could not start in this browser.');
-    }
+    if (version !== sourceVersion) return;
+    releaseInput();
+    setMessage('The demo could not start in this browser.');
   }
 }
 
-demoButton.onclick = () => play('demo');
+async function playLocalFile(file) {
+  const version = ++sourceVersion;
+  releaseInput();
+  setMessage();
+  try {
+    const audio = await audioContext();
+    if (version !== sourceVersion) return;
+    const path = URL.createObjectURL(file);
+    const player = document.createElement('audio');
+    player.controls = true;
+    player.setAttribute('aria-label', 'Local audio playback');
+    player.src = path;
+    const active = connect('file', audio.createMediaElementSource(player), audio);
+    active.player = player;
+    active.cleanup = () => {
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+      player.remove();
+      URL.revokeObjectURL(path);
+    };
+    const playbackChanged = () => {
+      if (input !== active) return;
+      showSource();
+      syncVisualLoop();
+    };
+    player.addEventListener('play', playbackChanged);
+    player.addEventListener('pause', playbackChanged);
+    player.addEventListener('seeked', () => {
+      if (input !== active) return;
+      rhythm = newRhythm();
+      scheduleFrame(true);
+    });
+    player.addEventListener('ended', () => {
+      if (input !== active) return;
+      releaseInput();
+      setMessage('Playback finished.');
+    });
+    byId('file-player').append(player);
+    setMessage(file.name);
+    try {
+      await player.play();
+    } catch (error) {
+      if (input !== active) return;
+      if (error.name !== 'NotAllowedError') throw error;
+      playbackChanged();
+      setMessage('Press Play in the file controls to start.');
+    }
+  } catch {
+    if (version !== sourceVersion) return;
+    releaseInput();
+    setMessage('This audio file could not be played.');
+  }
+}
+
+demoButton.onclick = playDemo;
 byId('upload').onclick = () => {
   if (input?.mode === 'file') {
     ++sourceVersion;
@@ -246,7 +305,7 @@ byId('upload').onclick = () => {
 byId('file').onchange = event => {
   const [file] = event.target.files;
   event.target.value = '';
-  if (file) play('file', file);
+  if (file) playLocalFile(file);
 };
 byId('intensity').oninput = event => {
   byId('intensity-value').value = event.target.value + '%';
@@ -270,40 +329,47 @@ function showScene() {
 }
 
 musicProfile.onchange = () => {
-  if (visualsPaused || reducedMotion.matches) return;
   if (!input) performanceSet = newPerformance();
   else {
     const family = musicProfile.value === 'auto' ? detectMusicProfile() : musicProfile.value;
     nextCue(cueOrders[family][0], family);
   }
   showScene();
-  scheduleFrame();
+  updateMotionControl();
+  scheduleFrame(true);
 };
 
 const motionButton = byId('live-motion');
 const warning = byId('motion-warning');
 const pauseButton = byId('pause-visuals');
+function highEnergyAvailable() {
+  return !reducedMotion.matches && !['techno', 'psychedelic'].includes(performanceSet.family);
+}
+
 function setHighEnergy(enabled) {
-  highEnergyMotion = enabled && !reducedMotion.matches;
+  highEnergyMotion = enabled && highEnergyAvailable();
   motionButton.setAttribute('aria-pressed', String(highEnergyMotion));
   motionButton.textContent = highEnergyMotion ? 'Use gentle motion' : 'Enable high-energy motion';
 }
 motionButton.onclick = () => {
   if (highEnergyMotion) setHighEnergy(false);
-  else if (!reducedMotion.matches) {
+  else if (highEnergyAvailable()) {
     warning.returnValue = '';
     warning.showModal();
   }
 };
 warning.addEventListener('close', () => setHighEnergy(warning.returnValue === 'enable'));
-function respectMotionPreference() {
-  motionButton.disabled = reducedMotion.matches;
-  if (reducedMotion.matches) setHighEnergy(false);
-  motionButton.title = reducedMotion.matches ? 'Your system requests reduced motion.' : '';
-  scheduleFrame();
+function updateMotionControl() {
+  motionButton.disabled = !highEnergyAvailable();
+  setHighEnergy(highEnergyMotion);
+  if (reducedMotion.matches) motionButton.textContent = 'High-energy motion off · reduced motion';
+  else if (motionButton.disabled) motionButton.textContent = 'High-energy motion unavailable for this profile';
 }
-reducedMotion.addEventListener('change', respectMotionPreference);
-respectMotionPreference();
+reducedMotion.addEventListener('change', () => {
+  updateMotionControl();
+  scheduleFrame(true);
+});
+updateMotionControl();
 
 pauseButton.onclick = () => {
   visualsPaused = !visualsPaused;
@@ -587,16 +653,21 @@ musicFocus.onchange = () => {
   input.room.evidence = 0;
   input.room.open = false;
   rhythm = newRhythm();
+  syncBeatClock();
 };
 
 function buildSpectrumRanges(binCount, binHz) {
   const lowerHz = 35;
   const upperHz = Math.min(16000, binCount * binHz);
   const ratio = (upperHz / lowerHz) ** (1 / spectrumSize);
+  const end = Math.min(binCount, Math.ceil(upperHz / binHz));
+  let low = Math.max(1, Math.round(lowerHz / binHz));
   return Array.from({ length: spectrumSize }, (_, index) => {
-    const low = Math.max(1, Math.min(binCount - 1, Math.round(lowerHz * ratio ** index / binHz)));
-    const high = Math.min(binCount, Math.max(low + 1, Math.round(lowerHz * ratio ** (index + 1) / binHz)));
-    return [low, high];
+    const boundary = Math.round(lowerHz * ratio ** (index + 1) / binHz);
+    const high = Math.min(end - (spectrumSize - index - 1), Math.max(low + 1, boundary));
+    const range = [low, high];
+    low = high;
+    return range;
   });
 }
 
@@ -644,58 +715,7 @@ function analyze(now, elapsed) {
 }
 
 function trackRhythm(now, elapsed, rms, bands) {
-  const interval = now - rhythm.lastTempoAttack;
-  if (interval > 1800) {
-    rhythm.bpm = rhythm.confidence = 0;
-    rhythm.intervals.length = 0;
-  }
-  if (!bands) return;
-  const previous = rhythm.previousBands ?? bands;
-  const changes = bands.map((level, index) => Math.max(0, level - previous[index]));
-  const flux = Math.max(...changes);
-  if (rms >= .009) {
-    if (changes[0] > .032 && changes[0] > changes[3] * .85) {
-      signal.kick = Math.max(signal.kick, Math.min(1, changes[0] * 4.8));
-    }
-    if (changes[3] > .025 && changes[3] > changes[0] * 1.3) {
-      signal.hat = Math.max(signal.hat, Math.min(1, changes[3] * 5.6));
-    }
-  }
-  rhythm.previousBands = bands;
-  const threshold = Math.max(.018, rhythm.flux * 2.8);
-  rhythm.flux += (flux - rhythm.flux) * (1 - Math.exp(-elapsed * 5));
-
-  if (rms < .009 || flux <= threshold || now - rhythm.lastAttack < 115) return;
-
-  // An established microphone tempo can ride through off-beat room sounds.
-  let tempoInterval = interval;
-  if (input?.room && musicFocus.checked && rhythm.bpm && rhythm.confidence >= .72) {
-    const period = 60000 / rhythm.bpm;
-    const beats = Math.round(interval / period);
-    if (beats < 1 || Math.abs(interval - beats * period) > period * .16) return;
-    tempoInterval = interval / beats;
-  }
-
-  rhythm.lastAttack = now;
-  signal.beat = Math.min(1, .32 + flux * 5);
-  // Short subdivisions can animate the scene without setting its tempo.
-  if (interval < 285 || flux < Math.max(.029, threshold)) return;
-  rhythm.lastTempoAttack = now;
-  if (tempoInterval > 1250) {
-    rhythm.intervals.length = 0;
-    rhythm.bpm = rhythm.confidence = 0;
-    return;
-  }
-
-  rhythm.intervals.push(tempoInterval);
-  if (rhythm.intervals.length > 8) rhythm.intervals.shift();
-  const ordered = [...rhythm.intervals].sort((a, b) => a - b);
-  const median = ordered[Math.floor(ordered.length / 2)];
-  const matching = ordered.filter(value => Math.abs(value - median) < median * .14);
-  const mean = matching.reduce((sum, value) => sum + value, 0) / matching.length;
-  const jitter = matching.reduce((sum, value) => sum + Math.abs(value - mean), 0) / (matching.length * mean);
-  rhythm.confidence = Math.min(1, matching.length / 4) * (matching.length / ordered.length) * (1 - jitter * 3);
-  rhythm.bpm = matching.length >= 3 && rhythm.confidence >= .48 ? Math.round(60000 / mean) : 0;
+  trackSpectrumRhythm(rhythm, signal, now, elapsed, rms, bands, Boolean(input?.room && musicFocus.checked));
 }
 
 function readout() {
@@ -703,8 +723,9 @@ function readout() {
     const label = !musicFocus.checked ? 'LIVE MICROPHONE' : input.room.open ? 'MUSIC DETECTED' : 'LISTENING FOR MUSIC';
     byId('source-label').textContent = label;
   }
-  byId('tempo').textContent = rhythm.bpm ? rhythm.bpm + ' BPM' : '—';
-  byId('tempo-confidence').textContent = rhythm.bpm ? (rhythm.confidence >= .76 ? 'High' : 'Moderate') : '—';
+  const tempo = currentTempo();
+  byId('tempo').textContent = tempo.bpm ? tempo.bpm + ' BPM' : '—';
+  byId('tempo-confidence').textContent = tempo.bpm ? (tempo.confidence >= .76 ? 'High' : 'Moderate') : '—';
   byId('energy').textContent = input ? Math.round(signal.energy * 100) + '%' : '—';
   let vibe = '—';
   if (input && signal.energy >= .035) {
@@ -726,13 +747,14 @@ function halo(x, y, radius, stops) {
   pen.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 
+function currentTempo() {
+  const clock = input?.clockTempo;
+  if (clock?.confidence >= .52 && performance.now() - clock.lastTempoAttack < 1600) return clock;
+  return rhythm;
+}
+
 function detectMusicProfile() {
-  if (rhythm.confidence >= .52 && rhythm.bpm >= 135) {
-    if (profile.high > .32 && profile.bass > .31 && rhythm.bpm >= 140) return 'psychedelic';
-    return rhythm.bpm >= 146 ? 'rave' : 'techno';
-  }
-  if (profile.pulse > .24 && profile.bass > .30) return 'club';
-  return 'balanced';
+  return classifyMusic(profile, currentTempo());
 }
 
 function updateProfile(elapsed) {
@@ -835,19 +857,28 @@ function nextCue(motif, family) {
   performanceSet.index++;
   performanceSet.age = 0;
   performanceSet.beats = 0;
-  performanceSet.lastBeat = rhythm.lastTempoAttack;
+  performanceSet.lastBeat = currentTempo().lastTempoAttack;
   showScene();
+  updateMotionControl();
 }
 
 function advancePerformance(elapsed) {
   if (!input || profile.energy < .025 || reducedMotion.matches) return;
+  if (musicProfile.value === 'auto' && performanceSet.index === 0 && performanceSet.age >= 2.5) {
+    const family = detectMusicProfile();
+    if (family !== 'balanced' && currentTempo().confidence >= .52) {
+      nextCue(cueOrders[family][0], family);
+      return;
+    }
+  }
   performanceSet.age += elapsed;
-  if (rhythm.confidence >= .52 && rhythm.lastTempoAttack > performanceSet.lastBeat) {
-    performanceSet.lastBeat = rhythm.lastTempoAttack;
+  const measured = currentTempo();
+  if (measured.confidence >= .52 && measured.lastTempoAttack > performanceSet.lastBeat) {
+    performanceSet.lastBeat = measured.lastTempoAttack;
     performanceSet.beats++;
   }
   const current = performanceSet.family;
-  const tempo = rhythm.confidence >= .52 && rhythm.bpm ? rhythm.bpm : 120;
+  const tempo = measured.confidence >= .52 && measured.bpm ? measured.bpm : 120;
   const bars = current === 'techno' ? (performanceSet.index % 2 ? 32 : 16)
     : current === 'psychedelic' ? 16 : (current === 'rave' ? 4 : 8);
   const beats = bars * 4;
@@ -860,31 +891,41 @@ function advancePerformance(elapsed) {
   }
 }
 
-function scheduleFrame() {
-  if (frameRequest === null && stageVisible && !visualsPaused && !document.hidden) {
+function scheduleFrame(still = false) {
+  if (still === true) stillRequested = true;
+  if (frameRequest === null && stageVisible && ((!visualsPaused && !input?.player?.paused) || stillRequested) && !document.hidden) {
     frameRequest = requestAnimationFrame(frame);
   }
 }
 
+function syncBeatClock() {
+  input?.beatClock?.setEnabled(!document.hidden && stageVisible && !visualsPaused &&
+    !input?.player?.paused && !(input?.room && musicFocus.checked));
+}
+
 function syncVisualLoop() {
-  if (document.hidden || visualsPaused || !stageVisible) {
+  syncBeatClock();
+  if (document.hidden || visualsPaused || input?.player?.paused || !stageVisible) {
     if (frameRequest !== null) cancelAnimationFrame(frameRequest);
     frameRequest = null;
     lastFrame = undefined;
     rhythm = newRhythm();
     signal.beat = signal.kick = signal.hat = 0;
-    return;
   }
   scheduleFrame();
 }
 
 function frame(now) {
   frameRequest = null;
-  if (visualsPaused || document.hidden || !stageVisible) return;
+  const frozen = visualsPaused || Boolean(input?.player?.paused);
+  if (document.hidden || !stageVisible || (frozen && !stillRequested)) return;
+  stillRequested = false;
   const elapsed = lastFrame === undefined ? 1 / 60 : Math.min(.1, (now - lastFrame) / 1000);
-  lastFrame = now;
-  analyze(now, elapsed);
-  updateProfile(elapsed);
+  if (!frozen) {
+    lastFrame = now;
+    analyze(now, elapsed);
+    updateProfile(elapsed);
+  }
   if (now - lastReadout > 140) {
     readout();
     lastReadout = now;
@@ -896,17 +937,18 @@ function frame(now) {
   const restrained = performanceSet.family === 'techno' || performanceSet.family === 'psychedelic';
   const motionBoost = highEnergyMotion && !restrained ? 2.25 : 1;
   const activity = reducedMotion.matches ? 0 : intensity * (signal.energy * .65 + signal.beat * .35);
-  const tempoRate = rhythm.bpm ? rhythm.bpm / 120 : 1;
-  if (!reducedMotion.matches) {
+  const tempoRate = (currentTempo().bpm || 120) / 120;
+  if (!frozen && !reducedMotion.matches) {
     const speed = Number(speedControl.value) / 100;
     const drift = restrained ? .13 + profile.energy * .46 : .18 + activity * 1.35 * tempoRate;
     phase += elapsed * drift * motionBoost * speed;
   }
   const x = width * .5;
   const y = height * .50;
-  advancePerformance(elapsed);
+  if (!frozen) advancePerformance(elapsed);
+  const animateCue = !frozen && !reducedMotion.matches;
   const rendered = Boolean(visualEngine?.draw(width, height, phase, signal, profile, input?.spectrum,
-    intensity, !reducedMotion.matches, highEnergyMotion && !restrained, elapsed, performanceSet));
+    intensity, animateCue, highEnergyMotion && !restrained, elapsed, performanceSet));
   visualCanvas.hidden = !rendered;
   canvas.hidden = rendered;
   if (rendered) {
@@ -925,7 +967,7 @@ function frame(now) {
   pen.fillRect(0, 0, width, height);
   if (scale > 0) {
     halo(x, y, Math.max(width, height) * .61, [[0, '#221c36'], [.57, '#141224'], [1, '#100e1a00']]);
-    const fade = reducedMotion.matches || !performanceSet.index ? 1 : Math.min(1, performanceSet.age / 1.55);
+    const fade = !animateCue || !performanceSet.index ? 1 : Math.min(1, performanceSet.age / 1.55);
     if (fade < 1) {
       pen.globalAlpha = 1 - fade;
       fallbackMotifs[performanceSet.previousMotif](x, y, scale, activity);

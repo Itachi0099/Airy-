@@ -3,10 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'">
 <meta name="theme-color" content="#0a0b10">
 <title>Airy — Visual Studio</title>
 <link rel="stylesheet" href="style.css">
 <script src="visuals.js" defer></script>
+<script src="rhythm.js" defer></script>
+<script src="beat-clock.js" defer></script>
 <script src="airy.js" defer></script>
 </head>
 <body>
@@ -50,8 +53,9 @@
             <button id="capture-app" type="button">Capture selected app</button>
           </div>
         </div>
+        <div id="file-player"></div>
         <p id="message" role="status">Audio analysis runs on this device.</p>
-        <label class="focus-control" for="music-focus"><input id="music-focus" type="checkbox" checked> Filter room noise from microphone</label>
+        <label class="focus-control" for="music-focus"><input id="music-focus" type="checkbox"> Filter room noise from microphone</label>
         <label for="output-device">Listening on</label>
         <select id="output-device">
           <option value="auto">Auto detect</option>
